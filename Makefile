@@ -19,9 +19,12 @@ install:
 	install -Dm755 bin/t3-sandbox $(DESTDIR)$(PREFIX)/bin/t3-sandbox
 	install -d $(DESTDIR)$(PREFIX)/share/t3-sandbox
 	cp -r host sandbox $(DESTDIR)$(PREFIX)/share/t3-sandbox/
+	install -Dm644 completions/t3-sandbox.bash $(DESTDIR)$(PREFIX)/share/bash-completion/completions/t3-sandbox
+	install -Dm644 completions/t3-sandbox.fish $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/t3-sandbox.fish
+	install -Dm644 completions/_t3-sandbox $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_t3-sandbox
 
 check:
-	shellcheck bin/t3-sandbox host/*.sh sandbox/*.sh test/*.sh release/*.sh
+	shellcheck bin/t3-sandbox completions/t3-sandbox.bash host/*.sh sandbox/*.sh test/*.sh release/*.sh
 
 packages:
 	rm -rf out/packages && mkdir -p out/packages
