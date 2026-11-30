@@ -56,10 +56,6 @@ else
   if ! in_vm sh -c '[ -d "/usr/lib/modules/$(uname -r)" ]'; then
     incus restart "$vm"
     timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
-# Boot services must finish first: Arch's pacman-init.service sets up the
-# keyring that pacman checks packages with, and a half-built one fails them
-# as "unknown trust". Degraded counts as booted.
-in_vm timeout 300 systemctl is-system-running --wait || true
   fi
   # Twice: the second run must be a no-op that succeeds.
   in_vm bash "$share/host/setup.sh" root 20GiB
