@@ -42,11 +42,37 @@ jobs:
           path: out/packages/
           if-no-files-found: error
 
+  # make test-host for each distro, in parallel. GitHub's runners fetch the
+  # sandbox's ~500 MB of tools far faster than a home connection does.
+  host:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - images:debian/13
+          - images:ubuntu/26.04
+          - images:fedora/45/cloud
+          - images:archlinux/cloud
+          - images:nixos/26.11
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: packages-${{ github.sha }}
+          path: out/packages
+      - name: Set up Incus with KVM
+        run: bash test/ci-incus.sh
+      - run: sudo bash test/host-setup.sh "${{ matrix.image }}"
+
   # The only job with the signing key, and it waits for a reviewer other than
   # the tag's pusher (the `release` environment).
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, host]
     runs-on: ubuntu-24.04
     environment: release
     permissions:

@@ -128,7 +128,7 @@ are in [TODO.md](TODO.md).
 
 `make check` lints the scripts, `make packages` builds the .deb, .rpm and Arch package, and
 `make test-host DISTRO=images:debian/13` installs that distro's package in a throwaway VM and tests host setup
-(needs Incus and about 8 GiB of free RAM).
+(needs Incus and about 8 GiB of free RAM). CI runs it for every distro on each PR.
 
 To release: bump `version` in `bin/t3-sandbox` in a PR, merge it, then tag that main commit `v<version>` and push
 the tag. The Packages workflow builds and waits for `abdulrahman-aj-release` to approve the `release` environment;
