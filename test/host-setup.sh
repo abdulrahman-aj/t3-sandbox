@@ -39,7 +39,11 @@ else
   case $image in
     *debian* | *ubuntu*) in_vm sh -c 'apt-get update && apt-get install -y /root/t3-sandbox/packages/*.deb' ;;
     *fedora*) in_vm sh -c 'dnf install -y /root/t3-sandbox/packages/*.rpm' ;;
-    *arch*) in_vm sh -c 'pacman -Syu --noconfirm && pacman -U --noconfirm /root/t3-sandbox/packages/*.pkg.tar.zst' ;;
+    *arch*)
+      # The image's kernel.org mirrors stall at times; Arch's geo mirror first.
+      # shellcheck disable=SC2016 # pacman's variables
+      in_vm sh -c 'printf "Server = %s\n" "https://geo.mirror.pkgbuild.com/\$repo/os/\$arch" | cat - /etc/pacman.d/mirrorlist >/tmp/m && mv /tmp/m /etc/pacman.d/mirrorlist'
+      in_vm sh -c 'pacman -Syu --noconfirm && pacman -U --noconfirm /root/t3-sandbox/packages/*.pkg.tar.zst' ;;
     *) echo "no package for $image" >&2; exit 1 ;;
   esac
   # Installing can upgrade the kernel (Arch), which needs the reboot that
