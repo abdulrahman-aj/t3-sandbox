@@ -9,7 +9,7 @@ version=0.1.0
 # installed.
 prefix=$(dirname "$(dirname "$(readlink -f "$0")")")
 root=$prefix
-[[ -d $root/host ]] || root=$prefix/share/t3-sandbox
+[[ -f $root/host/create.sh ]] || root=$prefix/share/t3-sandbox
 
 # Also the tailnet device name, so sandboxes on different hosts don't collide.
 # Short host name: an FQDN's dots aren't valid in Incus or Tailscale names.
@@ -56,7 +56,8 @@ case $cmd in
     # group, which a NixOS rebuild grants before the shell has it.
     as_incus incus network show incusbr0 >/dev/null 2>&1 || sudo bash "$root/host/setup.sh" "$USER" "$pool_size"
     as_incus bash "$root/host/create.sh" "$name" "$image"
-    as_incus bash "$root/host/connect.sh" "$name"
+    # An argument, not the environment, which sudo resets in as_incus.
+    as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
     as_incus bash "$root/host/login.sh" "$name"
     as_incus "${pair[@]}"
     ;;

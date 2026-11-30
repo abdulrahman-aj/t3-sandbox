@@ -3,7 +3,8 @@
 # Idempotent: re-running refreshes the token and agent-config links.
 set -euo pipefail
 
-name=${1:?usage: connect.sh NAME}
+name=${1:?usage: connect.sh NAME [AGENT_CONFIG]}
+agent_config=${2:-}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 
 # Separate assignments so a missing identity fails before any login instead of giving
@@ -25,8 +26,12 @@ as_agent "git config --global user.email $(printf %q "$git_email")"
 # Optional personal agent instructions and skills: a GitHub repo (owner/name)
 # whose `make install` deploys them, as on your other machines. Cloned with
 # the GitHub login above, so it may be private.
-if [[ -n ${T3_SANDBOX_AGENT_CONFIG:-} ]]; then
-  as_agent "[ -d ~/agent-config ] || gh repo clone $(printf %q "$T3_SANDBOX_AGENT_CONFIG") ~/agent-config"
+if [[ -n $agent_config ]]; then
+  as_agent "[ -d ~/agent-config ] || gh repo clone $(printf %q "$agent_config") ~/agent-config"
+  # An existing clone of another repo would otherwise be installed silently.
+  cloned=$(as_agent 'cd ~/agent-config && gh repo view --json nameWithOwner --jq .nameWithOwner')
+  [[ ${cloned,,} == "${agent_config,,}" ]] ||
+    { echo "~/agent-config in $name is a clone of $cloned, not $agent_config; delete it to switch" >&2; exit 1; }
   as_agent 'make -C ~/agent-config install'
 fi
 
