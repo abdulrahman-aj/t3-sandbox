@@ -31,7 +31,7 @@ if [[ -n $agent_config ]]; then
   # An existing clone of another repo would otherwise be installed silently.
   cloned=$(as_agent 'cd ~/agent-config && gh repo view --json nameWithOwner --jq .nameWithOwner')
   [[ ${cloned,,} == "${agent_config,,}" ]] ||
-    { echo "~/agent-config in $name is a clone of $cloned, not $agent_config; delete it to switch" >&2; exit 1; }
+    { echo "/home/agent/agent-config in $name is a clone of $cloned, not $agent_config; delete it to switch" >&2; exit 1; }
   as_agent 'make -C ~/agent-config install'
 fi
 
