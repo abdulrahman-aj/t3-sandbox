@@ -1,0 +1,136 @@
+name: Packages
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# Releases queue one at a time, so two tags can't deploy at once.
+concurrency:
+  group: packages-${{ startsWith(github.ref, 'refs/tags/v') && 'release' || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the pinned Nix installer
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/nix-install" https://releases.nixos.org/nix/nix-2.35.4/install
+          echo "118c3dfa04bdc946b3f577365b9a295607142c9b920e2c07b184e266d62b1ee1  $RUNNER_TEMP/nix-install" | sha256sum --check
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          install_url: file://${{ runner.temp }}/nix-install
+      - name: Check a release tag is on main and matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          test "v$(sed -n 's/^version=//p' bin/t3-sandbox)" = "$GITHUB_REF_NAME"
+      - run: nix develop -c make check packages
+      - run: nix build --no-link
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: packages-${{ github.sha }}
+          path: out/packages/
+          if-no-files-found: error
+
+  # make test-host for each distro, in parallel. GitHub's runners fetch the
+  # sandbox's ~500 MB of tools far faster than a home connection does.
+  host:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - images:debian/13
+          - images:ubuntu/26.04
+          - images:fedora/45/cloud
+          - images:archlinux/cloud
+          - images:nixos/26.11
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: packages-${{ github.sha }}
+          path: out/packages
+      - name: Set up Incus with KVM
+        run: bash test/ci-incus.sh
+      - run: sudo bash test/host-setup.sh "${{ matrix.image }}"
+
+  # The only job with the signing key, and it waits for a reviewer other than
+  # the tag's pusher (the `release` environment).
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, host]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GNUPGHOME: /tmp/release-keyring
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify the pinned Nix installer
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/nix-install" https://releases.nixos.org/nix/nix-2.35.4/install
+          echo "118c3dfa04bdc946b3f577365b9a295607142c9b920e2c07b184e266d62b1ee1  $RUNNER_TEMP/nix-install" | sha256sum --check
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          install_url: file://${{ runner.temp }}/nix-install
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: packages-${{ github.sha }}
+          path: ${{ runner.temp }}/packages
+      - name: Sign and lay out the repos
+        env:
+          PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+        run: |
+          install -d -m 700 "$GNUPGHOME"
+          printenv PACKAGE_SIGNING_KEY | nix develop -c gpg --batch --import
+          nix develop -c bash release/publish.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/site" "$RUNNER_TEMP/release"
+      # Before the Pages upload, which must be the job's last step: a re-run
+      # after a later failure would upload a second Pages artifact, which the
+      # deploy refuses.
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash release/github-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release"
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      # A re-run of an older release's deploy would otherwise roll the apt and
+      # dnf repos back to it.
+      - name: Check this is still the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [ "$latest" = "$GITHUB_REF_NAME" ] || { echo "$latest is newer than $GITHUB_REF_NAME" >&2; exit 1; }
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

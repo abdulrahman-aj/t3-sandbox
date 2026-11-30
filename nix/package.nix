@@ -14,7 +14,7 @@
 }:
 stdenvNoCC.mkDerivation {
   pname = "t3-sandbox";
-  version = "0.1.0";
+  version = builtins.head (builtins.match ".*\nversion=([^\n]*)\n.*" (builtins.readFile ../bin/t3-sandbox));
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
