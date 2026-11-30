@@ -22,8 +22,8 @@ if ! sandbox_has_go; then
   sandbox_has_go || { echo "OpenCode Go isn't signed in" >&2; exit 1; }
 fi
 
-cat <<'EOF'
+cat <<EOF
 
 Antigravity: T3 gives agy a private profile, so sign it in from T3 itself:
-open t3-sandbox's Settings → Providers → Antigravity → Sign in.
+open $name's Settings → Providers → Antigravity → Sign in.
 EOF

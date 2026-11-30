@@ -1,4 +1,6 @@
-NAME ?= t3-sandbox
+# Also the tailnet device name, so sandboxes on different hosts don't collide.
+# Short host name: an FQDN's dots aren't valid in Incus or Tailscale names.
+NAME ?= $(shell uname -n | cut -d. -f1)-sandbox
 IMAGE ?= images:ubuntu/26.04
 SNAP ?= manual
 

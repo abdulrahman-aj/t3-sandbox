@@ -19,10 +19,13 @@ Run `make up` in a terminal. It takes about 15 minutes and stops only for what n
    shared copy would sign one machine out. The OpenCode Go key is copied from this host if it has one.
 4. Linking: it ends by printing the sandbox's HTTPS address and a one-time pairing code. Paste both into T3 on your
    laptop.
-5. Antigravity: in T3, open t3-sandbox's Settings → Providers → Antigravity → Sign in. T3 gives `agy` a private
+5. Antigravity: in T3, open the sandbox's Settings → Providers → Antigravity → Sign in. T3 gives `agy` a private
    profile, so a terminal sign-in doesn't count.
 
-Every step is idempotent, and each one is also its own target (`make help`). `make pair` prints a fresh code at
+The sandbox is named after the host, such as `myhost-sandbox`, and so is its tailnet device and HTTPS address
+(`https://myhost-sandbox.<tailnet>.ts.net`) when that name is free on the tailnet. To choose another, pass
+`NAME=…` to every target after `host-setup`. Every step is
+idempotent, and each one is also its own target (`make help`). `make pair` prints a fresh code at
 any time. After the first `make up`, log out and back in before using the other targets, so your shell picks up the
 `incus-admin` group.
 

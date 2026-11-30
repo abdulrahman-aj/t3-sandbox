@@ -21,7 +21,7 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   bigger NVMe, or move to a fixed-size pool.
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
-  including the fleet and delegation rules. A `hosts/t3-sandbox/` overlay in agent-config could tailor them.
+  including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.
 - [ ] **Hermes.** Dropped from this project's scope; see the archived agent-vm repo for the earlier attempt.
 - [ ] **Multiple subscriptions.** CLIProxyAPI could pool several provider subscriptions; carried over from
   agent-vm.
