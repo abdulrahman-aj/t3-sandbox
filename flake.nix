@@ -11,6 +11,10 @@
     {
       nixosModules.default = import ./nix/module.nix;
 
+      packages = forAll (system: {
+        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+      });
+
       devShells = forAll (system: {
         default = nixpkgs.legacyPackages.${system}.mkShell {
           packages = with nixpkgs.legacyPackages.${system}; [

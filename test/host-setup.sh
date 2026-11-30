@@ -21,7 +21,10 @@ incus launch "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c securi
 [[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"' EXIT
 
 timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
-incus file push --recursive --create-dirs "$repo/host" "$repo/sandbox" "$repo/nix" "$repo/test" "$vm/root/t3-sandbox/"
+incus file push --recursive --create-dirs "$repo/Makefile" "$repo/bin" "$repo/host" "$repo/sandbox" "$repo/nix" \
+  "$repo/test" "$vm/root/t3-sandbox/"
+# The installed command on NixOS (from the module), the checkout's elsewhere.
+cli=/root/t3-sandbox/bin/t3-sandbox
 
 if [[ $image == *nixos* ]]; then
   # The image's channel is configured but not downloaded, and named
@@ -31,6 +34,7 @@ if [[ $image == *nixos* ]]; then
     -I nixos-config=/root/t3-sandbox/test/nixos-host.nix
   # Incus starts on its socket, and the preseed waits for it.
   in_vm systemctl start incus-preseed.service
+  cli=t3-sandbox
 else
   # Twice: the second run must be a no-op that succeeds.
   in_vm bash /root/t3-sandbox/host/setup.sh root 20GiB
@@ -44,6 +48,7 @@ in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok'
-in_vm incus snapshot create test-sandbox probe
-in_vm incus snapshot list test-sandbox --format csv
+in_vm "$cli" version
+in_vm env T3_SANDBOX_NAME=test-sandbox "$cli" snapshot probe
+in_vm env T3_SANDBOX_NAME=test-sandbox "$cli" restore | grep -q probe
 echo "PASS $image"

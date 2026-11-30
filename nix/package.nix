@@ -1,0 +1,53 @@
+# The t3-sandbox command. Host tools it shells out to come from the system
+# first; these are fallbacks. Incus itself comes from the NixOS module.
+{
+  lib,
+  stdenvNoCC,
+  makeWrapper,
+  coreutils,
+  curl,
+  gawk,
+  gh,
+  git,
+  gnused,
+  util-linux,
+}:
+stdenvNoCC.mkDerivation {
+  pname = "t3-sandbox";
+  version = "0.1.0";
+  src = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../Makefile
+      ../bin
+      ../host
+      ../sandbox
+    ];
+  };
+  nativeBuildInputs = [ makeWrapper ];
+  dontBuild = true;
+  # sandbox/ scripts run inside the Ubuntu sandbox, where store paths don't
+  # exist; /usr/bin/env bash works on NixOS too.
+  dontPatchShebangs = true;
+  installPhase = ''
+    make install PREFIX=$out
+    wrapProgram $out/bin/t3-sandbox --suffix PATH : ${
+      lib.makeBinPath [
+        coreutils
+        curl
+        gawk
+        gh
+        git
+        gnused
+        util-linux
+      ]
+    }
+  '';
+  meta = {
+    description = "Isolated Incus sandbox for a T3 Code server";
+    homepage = "https://github.com/abdulrahman-aj/t3-sandbox";
+    license = lib.licenses.mit;
+    mainProgram = "t3-sandbox";
+    platforms = lib.platforms.linux;
+  };
+}

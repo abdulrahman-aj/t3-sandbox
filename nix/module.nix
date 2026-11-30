@@ -1,6 +1,12 @@
 # Host setup for NixOS, where Incus is enabled in the system config instead of
-# by host/setup.sh. After a rebuild, `make up` skips host setup.
-{ config, lib, ... }:
+# by host/setup.sh, plus the t3-sandbox command. After a rebuild,
+# `t3-sandbox up` skips host setup.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.t3-sandbox;
 in
@@ -9,7 +15,12 @@ in
     enable = lib.mkEnableOption "an Incus host for t3-sandbox";
     user = lib.mkOption {
       type = lib.types.str;
-      description = "User who runs `make up`; joins incus-admin.";
+      description = "User who runs `t3-sandbox up`; joins incus-admin.";
+    };
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ./package.nix { };
+      description = "The t3-sandbox command to install.";
     };
     poolSize = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -43,5 +54,6 @@ in
     networking.nftables.enable = true;
     networking.firewall.trustedInterfaces = [ "incusbr0" ];
     users.users.${cfg.user}.extraGroups = [ "incus-admin" ];
+    environment.systemPackages = [ cfg.package ];
   };
 }

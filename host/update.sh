@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Update the sandbox now instead of waiting for the nightly run, then check
 # the result. Takes no snapshot of its own: the rollback is the daily 03:00
-# one, or run `make snapshot` first.
+# one, or run `t3-sandbox snapshot` first.
 set -euo pipefail
 
 name=${1:?usage: update.sh NAME}
