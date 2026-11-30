@@ -18,7 +18,8 @@ jobs:
   install:
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -30,4 +31,11 @@ jobs:
           persist-credentials: false
       - name: Set up Incus
         run: bash test/ci-incus.sh
-      - run: sudo bash test/repo-install.sh "${{ matrix.image }}"
+      # The release that triggered this run, else the latest one.
+      - name: Install from the repos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          tag=${TAG:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}
+          sudo bash test/repo-install.sh "${{ matrix.image }}" "${tag#v}"

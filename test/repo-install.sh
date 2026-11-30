@@ -2,10 +2,13 @@
 # Install t3-sandbox from the published repos, the way README.md tells users
 # to, in a throwaway container. Checks a release end to end: signatures,
 # repo metadata and package dependencies.
-# Usage: test/repo-install.sh IMAGE, such as images:debian/13.
+# Usage: test/repo-install.sh IMAGE VERSION, such as images:debian/13 0.1.0.
+# VERSION is the release the repos must now serve: an install of an older
+# one means its rollout failed.
 set -euo pipefail
 
-image=${1:?usage: repo-install.sh IMAGE}
+image=${1:?usage: repo-install.sh IMAGE VERSION}
+version=${2:?usage: repo-install.sh IMAGE VERSION}
 ct=t3s-repo-$(tr -c 'a-z0-9\n' - <<<"${image#*:}")
 url=https://abdulrahman-aj.github.io/t3-sandbox
 fpr=AA04A3F0011865CE282DDA47C274B759F6281702
@@ -40,5 +43,6 @@ case $image in
     in_ct "pacman -Syu --noconfirm t3-sandbox" ;;
   *) echo "no repo for $image" >&2; exit 1 ;;
 esac
-in_ct "t3-sandbox version"
-echo "PASS $image"
+got=$(incus exec "$ct" -- t3-sandbox version)
+[[ $got == "t3-sandbox $version" ]] || { echo "installed $got, expected $version" >&2; exit 1; }
+echo "PASS $image $got"
