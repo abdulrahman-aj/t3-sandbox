@@ -133,4 +133,5 @@ are in [TODO.md](TODO.md).
 To release: bump `version` in `bin/t3-sandbox` in a PR, merge it, then tag that main commit `v<version>` and push
 the tag. The Packages workflow builds and waits for `abdulrahman-aj-release` to approve the `release` environment;
 only then does it sign, publish the GitHub Release and the pacman repo, and deploy the apt and dnf repos to Pages.
+The Repos workflow then installs it from the published repos on each distro (`make test-repos` does the same locally).
 Tags can't be moved or deleted; fix a bad release with a new version.
