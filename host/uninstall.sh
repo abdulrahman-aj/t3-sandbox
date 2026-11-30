@@ -43,8 +43,13 @@ if [[ $ID == nixos ]]; then
   exit 0
 fi
 systemctl disable --now incus.service incus.socket
+# Removing Incus also removes the t3-sandbox package, which depends on it;
+# apt and dnf do that themselves.
 case " $ID ${ID_LIKE:-} " in
-  *" arch "*) pacman -Rns --noconfirm incus ;;
+  *" arch "*)
+    pkgs=(incus)
+    pacman -Q t3-sandbox >/dev/null 2>&1 && pkgs+=(t3-sandbox)
+    pacman -Rns --noconfirm "${pkgs[@]}" ;;
   # No autoremove: it would also take packages orphaned before this.
   *" debian "* | *" ubuntu "*) apt-get purge -y incus-base ;;
   *" fedora "*) dnf remove -y incus ;;

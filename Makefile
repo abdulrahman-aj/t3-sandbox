@@ -1,13 +1,15 @@
 # For working on this repo. Users run the t3-sandbox command (bin/).
 PREFIX ?= $(HOME)/.local
 DISTRO ?= images:debian/13
+VERSION := $(shell sed -n 's/^version=//p' bin/t3-sandbox)
 
-.PHONY: help install check test-host
+.PHONY: help install check packages test-host
 
 help:
 	@printf '%s\n' \
 	  'make install     Install t3-sandbox into PREFIX (default ~/.local; DESTDIR too)' \
 	  'make check       Lint the scripts' \
+	  'make packages    Build the .deb, .rpm and Arch package into out/packages' \
 	  'make test-host   Test host setup in a throwaway VM (DISTRO=images:debian/13)'
 
 # Copies, so the installed command doesn't change under a running sandbox
@@ -18,7 +20,11 @@ install:
 	cp -r host sandbox $(DESTDIR)$(PREFIX)/share/t3-sandbox/
 
 check:
-	shellcheck bin/t3-sandbox host/*.sh sandbox/*.sh test/*.sh
+	shellcheck bin/t3-sandbox host/*.sh sandbox/*.sh test/*.sh release/*.sh
 
-test-host:
+packages:
+	rm -rf out/packages && mkdir -p out/packages
+	for p in deb rpm archlinux; do VERSION=$(VERSION) nfpm package -p $$p -t out/packages/ || exit 1; done
+
+test-host: packages
 	bash test/host-setup.sh $(DISTRO)

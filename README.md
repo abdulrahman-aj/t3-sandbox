@@ -7,7 +7,35 @@ device, and you link it in T3 like any other environment.
 
 ## Install
 
-Runs on Arch, Debian 13+, Ubuntu 26.04+, Fedora 45+ and NixOS.
+Runs on Arch, Debian 13+, Ubuntu 26.04+, Fedora 45+ and NixOS. Packages come from signed repos, so your system's
+updates keep `t3-sandbox` current. The sandbox updates itself.
+The signing key's fingerprint is `AA04A3F0011865CE282DDA47C274B759F6281702`.
+
+**Debian and Ubuntu:**
+
+```sh
+sudo curl -fsSLo /etc/apt/keyrings/t3-sandbox.asc https://abdulrahman-aj.github.io/t3-sandbox/key.asc
+echo 'deb [signed-by=/etc/apt/keyrings/t3-sandbox.asc] https://abdulrahman-aj.github.io/t3-sandbox/deb ./' |
+  sudo tee /etc/apt/sources.list.d/t3-sandbox.list
+sudo apt update && sudo apt install t3-sandbox
+```
+
+**Fedora:** dnf asks you to accept the signing key on first install.
+
+```sh
+sudo curl -fsSLo /etc/yum.repos.d/t3-sandbox.repo https://abdulrahman-aj.github.io/t3-sandbox/rpm/t3-sandbox.repo
+sudo dnf install t3-sandbox
+```
+
+**Arch:** the repo is served from GitHub Releases, not the AUR.
+
+```sh
+curl -fsSL https://abdulrahman-aj.github.io/t3-sandbox/key.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key AA04A3F0011865CE282DDA47C274B759F6281702
+printf '\n[t3-sandbox]\nServer = https://github.com/abdulrahman-aj/t3-sandbox/releases/latest/download\n' |
+  sudo tee -a /etc/pacman.conf
+sudo pacman -Syu t3-sandbox
+```
 
 **NixOS:** add the flake's module to your system config and rebuild. It sets up Incus and installs the
 `t3-sandbox` command.
@@ -22,7 +50,8 @@ t3-sandbox.nixosModules.default
 
 The module turns on nftables, which Incus on NixOS requires.
 
-**Other distros:** clone this repo and run `make install`, which puts `t3-sandbox` in `~/.local/bin`.
+**From a checkout:** `make install` puts `t3-sandbox` in `~/.local/bin`. It needs Incus's dependencies, which
+`t3-sandbox up` installs, plus `gh`, `git` and `curl`.
 
 ## Set up
 
@@ -97,5 +126,11 @@ are in [TODO.md](TODO.md).
 
 ## Working on this repo
 
-`make check` lints the scripts, and `make test-host DISTRO=images:debian/13` tests host setup in a throwaway VM
+`make check` lints the scripts, `make packages` builds the .deb, .rpm and Arch package, and
+`make test-host DISTRO=images:debian/13` installs that distro's package in a throwaway VM and tests host setup
 (needs Incus and about 8 GiB of free RAM).
+
+To release: bump `version` in `bin/t3-sandbox` in a PR, merge it, then tag that main commit `v<version>` and push
+the tag. The Packages workflow builds and waits for `abdulrahman-aj-release` to approve the `release` environment;
+only then does it sign, publish the GitHub Release and the pacman repo, and deploy the apt and dnf repos to Pages.
+Tags can't be moved or deleted; fix a bad release with a new version.

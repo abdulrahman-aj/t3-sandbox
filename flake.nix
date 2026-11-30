@@ -20,6 +20,13 @@
           packages = with nixpkgs.legacyPackages.${system}; [
             gnumake
             shellcheck
+            # make packages, and the release workflow's signing and repos
+            nfpm
+            apt
+            createrepo_c
+            gnupg
+            pacman
+            rpm
           ];
         };
       });

@@ -1,0 +1,28 @@
+# Builds the .deb, .rpm and Arch package: `make packages`.
+name: t3-sandbox
+arch: all
+platform: linux
+version: ${VERSION}
+maintainer: Abdulrahman Ajlouni <abdulrahman-aj@users.noreply.github.com>
+description: Isolated Incus sandbox for a T3 Code server
+homepage: https://github.com/abdulrahman-aj/t3-sandbox
+license: MIT
+# Incus and the host tools the scripts call; `t3-sandbox up` configures Incus.
+overrides:
+  # incus-base skips the QEMU and GUI libraries that incus pulls in for VMs.
+  deb:
+    depends: [incus-base, btrfs-progs, curl, gh, git, sudo]
+  rpm:
+    depends: [incus, btrfs-progs, curl, gh, git, sudo]
+  archlinux:
+    depends: [incus, btrfs-progs, curl, github-cli, git, sudo]
+contents:
+  - src: bin/t3-sandbox
+    dst: /usr/bin/t3-sandbox
+    file_info: {mode: 0755}
+  - src: host/
+    dst: /usr/share/t3-sandbox/host
+  - src: sandbox/
+    dst: /usr/share/t3-sandbox/sandbox
+  - src: LICENSE
+    dst: /usr/share/licenses/t3-sandbox/LICENSE
