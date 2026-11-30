@@ -16,7 +16,22 @@ git_email=$(git config user.email)
 # Joins the tailnet as its own device. Prints a login URL the first time.
 # The agent user is the operator so T3 can publish itself over Tailscale Serve
 # HTTPS, which T3 requires for linking from other machines.
-incus exec "$name" -- tailscale up --hostname="$name" --ssh --operator=agent
+# Tagged, so tailnet rules for the user's own devices don't cover it: an
+# untagged sandbox could SSH into its host as the user. Tagging a device that
+# is already logged in takes one more login.
+tag=tag:t3-sandbox
+tagged() { incus exec "$name" -- sh -c "tailscale status --json | jq -e '.Self.Tags // [] | index(\"$tag\")'" >/dev/null 2>&1; }
+up=(tailscale up --hostname="$name" --ssh --operator=agent --advertise-tags="$tag")
+if ! tagged && incus exec "$name" -- sh -c 'tailscale status --json | jq -e ".BackendState == \"Running\""' >/dev/null 2>&1; then
+  up+=(--force-reauth)
+fi
+# Its exit status says nothing about the tag, which is checked next.
+incus exec "$name" -- "${up[@]}" || true
+if ! tagged; then
+  echo "$name isn't tagged $tag yet." >&2
+  cat "$(dirname "$0")/tailnet-policy.md" >&2
+  exit 1
+fi
 
 # Reuses this host's GitHub login and identity so agents can clone and push.
 gh auth token | as_agent 'gh auth login --with-token && gh auth setup-git'

@@ -21,3 +21,23 @@ command -v t3 >/dev/null || npx -y t3@latest install
 # Chrome libraries and sandbox permission for T3's built-in headless browser,
 # which agents use for browser tasks. Needs root; HOME locates T3's runtime.
 sudo --preserve-env=HOME ~/.local/bin/t3 browser setup
+
+# The sandbox note (see provision.sh) for OpenCode, as an extra instructions
+# file, and for agy, which reads GEMINI.md beside agent-config's AGENTS.md.
+# Neither is touched if it's someone else's, such as an agent-config link.
+note=/etc/t3-sandbox/AGENTS.md
+oc=~/.config/opencode/opencode.json
+mkdir -p ~/.config/opencode ~/.gemini
+if [[ -L $oc ]]; then
+  echo "skipped: $oc is a link; add $note to its instructions yourself" >&2
+else
+  [[ -e $oc ]] || echo '{}' >"$oc"
+  jq --arg n "$note" '.instructions = ((.instructions // []) - [$n] + [$n])' "$oc" >"$oc.tmp"
+  mv "$oc.tmp" "$oc"
+fi
+gm=~/.gemini/GEMINI.md
+if [[ ! -e $gm || $(readlink "$gm") == "$note" ]]; then
+  ln -sfn "$note" "$gm"
+else
+  echo "skipped: $gm exists; the sandbox note isn't in agy's rules" >&2
+fi

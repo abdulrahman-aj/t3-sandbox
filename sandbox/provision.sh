@@ -46,3 +46,19 @@ dir=$(dirname "$0")
 install -m 0644 "$dir/t3-sandbox-update.service" "$dir/t3-sandbox-update.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now t3-sandbox-update.timer
+
+# Tells every agent harness where it is (sandbox/AGENTS.md), through each
+# one's own system-level hook, beside the user's agent-config links:
+# Claude's managed instructions and Codex's system config here, OpenCode and
+# agy in provision-user.sh.
+install -D -m 0644 "$dir/AGENTS.md" /etc/t3-sandbox/AGENTS.md
+install -d /etc/claude-code
+ln -sfn /etc/t3-sandbox/AGENTS.md /etc/claude-code/CLAUDE.md
+# A TOML literal string: the note has no ''' and needs no escaping.
+install -d /etc/codex
+{
+  echo "# Written by t3-sandbox provisioning (sandbox/provision.sh)."
+  echo "developer_instructions = '''"
+  cat "$dir/AGENTS.md"
+  echo "'''"
+} >/etc/codex/config.toml
