@@ -14,6 +14,9 @@ incus launch "$image" "$ct" --ephemeral
 trap 'incus stop "$ct" >/dev/null 2>&1 || true' EXIT
 in_ct() { incus exec "$ct" -- sh -c "$1"; }
 timeout 120 sh -c "until incus exec $ct -- getent hosts github.com >/dev/null 2>&1; do sleep 2; done"
+# Boot services must finish first: Arch's pacman-init.service sets up the
+# same keyring that pacman-key below adds to. Degraded counts as booted.
+incus exec "$ct" -- timeout 300 systemctl is-system-running --wait || true
 
 # The README's commands, minus sudo (root here), plus curl where images lack it.
 case $image in
