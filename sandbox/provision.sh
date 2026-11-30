@@ -62,6 +62,14 @@ install -d /etc/codex
   cat "$dir/AGENTS.md"
   echo "'''"
 } >/etc/codex/config.toml
-# OpenCode combines "instructions" from every config file.
+# OpenCode combines "instructions" from every config file. Merged, so system
+# settings an agent put there survive; left alone if it isn't plain JSON.
+oc=/etc/opencode/opencode.json
 install -d /etc/opencode
-echo '{"instructions": ["/etc/t3-sandbox/AGENTS.md"]}' >/etc/opencode/opencode.json
+[[ -e $oc ]] || echo '{}' >"$oc"
+if jq --arg n /etc/t3-sandbox/AGENTS.md '.instructions = ((.instructions // []) - [$n] + [$n])' "$oc" >"$oc.tmp" 2>/dev/null; then
+  mv "$oc.tmp" "$oc"
+else
+  rm -f "$oc.tmp"
+  echo "skipped: $oc isn't plain JSON; add /etc/t3-sandbox/AGENTS.md to its instructions" >&2
+fi

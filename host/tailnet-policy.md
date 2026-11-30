@@ -20,10 +20,10 @@ stop covering it. Edit the policy at https://login.tailscale.com/admin/acls/file
 
        "tests": [{"src": "tag:t3-sandbox", "proto": "tcp", "deny": ["YOUR_LOGIN:22", "YOUR_LOGIN:443"]}],
 
-   Tailscale then rejects any save that lets the sandbox reach your devices on SSH or HTTPS, which catches the
-   usual leak: a rule with "src": ["*"], like the default policy's, since "*" includes tagged devices. If saving
-   fails on the test, narrow that rule, for example to "autogroup:member", and give any other tags that relied
-   on it their own rules. Tests take single ports, so a rule that names tag:t3-sandbox as a source still gives
-   it whatever that rule allows; don't add one.
+   Tailscale then rejects any save that lets the sandbox reach your devices on ports 22 (SSH) or 443 (HTTPS).
+   That catches the usual leak: a rule with "src": ["*"] that allows those ports, like the default policy's
+   allow-everything rule, since "*" includes tagged devices. If saving fails on the test, narrow that rule, for
+   example to "autogroup:member", and give any other tags that relied on it their own rules. The test checks
+   only those two ports, so keep tag:t3-sandbox, and "*", out of rules' sources for any port.
 
 Then run `t3-sandbox up` again; it asks you to log the sandbox in once more to apply the tag.
