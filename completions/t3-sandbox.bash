@@ -10,6 +10,8 @@ _t3_sandbox() {
     local name=${T3_SANDBOX_NAME:-$(uname -n | cut -d. -f1)-sandbox} snap
     # Matched literally and inserted quoted: a snapshot name may hold shell
     # syntax, which compgen -W would expand. The awk undoes CSV quoting.
+    # A typed prefix with punctuation or escapes won't match (bash splits words
+    # at : and =); undoing that needs bash-completion's version-specific API.
     while IFS= read -r snap; do
       [[ $snap == "$cur"* ]] && COMPREPLY+=("$(printf %q "$snap")")
     done < <(incus snapshot list "$name" -f csv -c n 2>/dev/null |
