@@ -10,9 +10,11 @@ timeout 60 sh -c 'until getent hosts archive.ubuntu.com >/dev/null; do sleep 1; 
   { echo "no DNS in the sandbox after 60s" >&2; exit 1; }
 
 apt-get update
+# apparmor: on hosts that confine user namespaces with it (Ubuntu), T3's
+# browser setup loads a profile for headless Chrome.
 apt-get install -y --no-install-recommends \
   build-essential ca-certificates curl git gh jq python3 python3-venv \
-  ripgrep stow sudo tmux unzip xz-utils docker.io docker-buildx
+  ripgrep stow sudo tmux unzip xz-utils docker.io docker-buildx apparmor
 
 # Containers keep running when the nightly update restarts dockerd. Written
 # only once, so agents' own daemon.json changes stay.

@@ -7,13 +7,31 @@ device, and you link it in T3 like any other environment.
 
 ## Set up a fresh host
 
-Needs an Arch host with a btrfs root, Tailscale, `gh` logged in, a Git identity, and this repo cloned. The tailnet
-needs MagicDNS and HTTPS certificates turned on (admin console → DNS), because T3 links only over HTTPS.
+Needs an Arch, Debian 13+, Ubuntu 26.04+, Fedora 45+ or NixOS host with Tailscale, `gh` logged in, a Git identity,
+and this repo cloned. The tailnet needs MagicDNS and HTTPS certificates turned on (admin console → DNS), because T3
+links only over HTTPS.
+
+The sandbox's disk is btrfs either way, for snapshots that cost only what changed after them. If the host's
+`/var/lib` is on btrfs, the sandbox shares that filesystem with no fixed size. Otherwise it lives in a file that
+grows as used, up to `POOL_SIZE` (100 GiB unless you pass `POOL_SIZE=…` to the first `make up`). On NixOS the
+module's `poolSize` decides instead: a 100 GiB file by default, or `null` for a btrfs `/var/lib`.
+
+On NixOS, first add the flake's module to your system config and rebuild; `make up` then skips host setup:
+
+```nix
+# flake.nix inputs
+t3-sandbox.url = "git+ssh://git@github.com/abdulrahman-aj/t3-sandbox";
+# NixOS modules
+t3-sandbox.nixosModules.default
+{ t3-sandbox = { enable = true; user = "you"; }; } # poolSize = null to use a btrfs /var/lib directly
+```
+
+The module turns on nftables, which Incus on NixOS requires. Get `make` from the repo's dev shell: `nix develop`.
 
 Run `make up` in a terminal. It takes about 15 minutes and stops only for what needs you:
 
-1. Your sudo password. If Incus isn't installed, it installs it with a full `pacman -Syu`. If that brings a new
-   kernel, reboot and run `make up` again, since Incus can't start until then.
+1. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
+   run `make up` again, since Incus can't start until then.
 2. A Tailscale login link for the sandbox's own device.
 3. Claude and Codex sign-ins. Each machine gets its own login, because subscription refresh tokens rotate and a
    shared copy would sign one machine out. The OpenCode Go key is copied from this host if it has one.

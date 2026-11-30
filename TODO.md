@@ -16,17 +16,13 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   watched through noVNC over Tailscale.
 - [ ] **Availability.** The sandbox is down while the host is off or booted into another OS. A hosted VM fixes that for
   a monthly fee.
-- [ ] **Disk limit.** The sandbox's pool shares the host's root filesystem with no cap, so an agent
-  filling it would break the host too, and snapshots keep deleted data for two weeks. Revisit with a
-  bigger NVMe, or move to a fixed-size pool.
+- [ ] **Disk limit.** On a host whose `/var/lib` is on btrfs, the sandbox's pool shares that filesystem with no cap,
+  so an agent filling it would break the host too, and snapshots keep deleted data for two weeks. Revisit with
+  a bigger NVMe; the fixed-size pool file that non-btrfs hosts get is the fix.
 - [ ] **Snapshot client hang.** On 2026-11-30, `incus snapshot create` sometimes hung for minutes, even with the
   sandbox idle, while the daemon listed no operation. Other snapshots in the same 20 minutes took 0.04s. Only
   `make snapshot` calls it now; the daily snapshot is the daemon's own. Find the cause in the daemon's log
   (`/var/log/incus/incusd.log`, needs root) the next time it happens.
-- [ ] **Other host distros.** Only `host/setup.sh` and `host/uninstall.sh` are Arch-specific (`pacman`), plus the
-  btrfs root that `host/preseed.yaml` expects. Debian 13, Ubuntu 24.04+ and Fedora package `incus`, and NixOS
-  has `virtualisation.incus.enable`. A host without btrfs could use a fixed-size loop-file btrfs pool, which
-  would also settle the disk limit. Wait for a real non-Arch host.
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
   including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.

@@ -35,8 +35,20 @@ incus profile device remove default eth0
 incus storage delete default
 incus network delete incusbr0
 
+# shellcheck source=/dev/null # the host's, not this repo's
+. /etc/os-release
+# NixOS manages Incus's units and package itself.
+if [[ $ID == nixos ]]; then
+  echo "Now disable t3-sandbox in your NixOS config and rebuild."
+  exit 0
+fi
 systemctl disable --now incus.service incus.socket
-pacman -Rns --noconfirm incus
+case " $ID ${ID_LIKE:-} " in
+  *" arch "*) pacman -Rns --noconfirm incus ;;
+  # No autoremove: it would also take packages orphaned before this.
+  *" debian "* | *" ubuntu "*) apt-get purge -y incus-base ;;
+  *" fedora "*) dnf remove -y incus ;;
+esac
 # The root entries in /etc/subuid and /etc/subgid stay: setup keeps them if
 # they already existed, so other user-namespace tools may rely on them, and
 # without Incus they grant nothing.

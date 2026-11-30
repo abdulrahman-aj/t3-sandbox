@@ -1,0 +1,47 @@
+# Host setup for NixOS, where Incus is enabled in the system config instead of
+# by host/setup.sh. After a rebuild, `make up` skips host setup.
+{ config, lib, ... }:
+let
+  cfg = config.t3-sandbox;
+in
+{
+  options.t3-sandbox = {
+    enable = lib.mkEnableOption "an Incus host for t3-sandbox";
+    user = lib.mkOption {
+      type = lib.types.str;
+      description = "User who runs `make up`; joins incus-admin.";
+    };
+    poolSize = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "100GiB";
+      description = ''
+        Size limit of the sparse file that holds the sandbox's btrfs storage.
+        null puts the storage straight on /var/lib instead, with no limit;
+        /var/lib must then be btrfs.
+      '';
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    virtualisation.incus.enable = true;
+    # Same network and profile as host/setup.sh, plus the pool it would create.
+    virtualisation.incus.preseed = lib.importJSON ../host/preseed.json // {
+      storage_pools = [
+        {
+          name = "default";
+          driver = "btrfs";
+          config =
+            if cfg.poolSize == null then
+              { source = "/var/lib/incus/storage-pools/default"; }
+            else
+              { size = cfg.poolSize; };
+        }
+      ];
+    };
+    # Incus on NixOS requires nftables, and the sandbox needs DHCP and DNS
+    # from its bridge.
+    networking.nftables.enable = true;
+    networking.firewall.trustedInterfaces = [ "incusbr0" ];
+    users.users.${cfg.user}.extraGroups = [ "incus-admin" ];
+  };
+}

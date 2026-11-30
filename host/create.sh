@@ -21,7 +21,10 @@ state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { p
 dest=/usr/local/share/t3-sandbox
 incus exec "$name" -- mkdir -p "$dest"
 incus file push "$repo"/sandbox/* "$name$dest/"
-# The host's timezone, so the nightly update runs at night for you.
-incus exec "$name" -- timedatectl set-timezone "$(timedatectl show --property Timezone --value)"
+# The host's timezone, so the nightly update runs at night for you. Links
+# rather than timedatectl, which needs D-Bus: minimal hosts lack it, and a
+# just-launched sandbox hasn't started it yet. systemd notices the change.
+tz=$(readlink /etc/localtime | sed -n 's|.*/zoneinfo/||p' || true)
+incus exec "$name" -- ln -sf "/usr/share/zoneinfo/${tz:-Etc/UTC}" /etc/localtime
 incus exec "$name" -- bash "$dest/provision.sh"
 incus exec "$name" -- su - agent -c "bash $dest/provision-user.sh"

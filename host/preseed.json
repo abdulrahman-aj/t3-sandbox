@@ -1,0 +1,18 @@
+{
+  "networks": [
+    {
+      "name": "incusbr0",
+      "type": "bridge",
+      "config": { "ipv4.address": "auto", "ipv4.nat": "true", "ipv6.address": "none" }
+    }
+  ],
+  "profiles": [
+    {
+      "name": "default",
+      "devices": {
+        "root": { "type": "disk", "path": "/", "pool": "default" },
+        "eth0": { "type": "nic", "name": "eth0", "network": "incusbr0" }
+      }
+    }
+  ]
+}

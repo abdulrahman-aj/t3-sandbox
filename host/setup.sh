@@ -1,33 +1,74 @@
 #!/usr/bin/env bash
-# One-time host setup on Arch Linux: install Incus, give it ID ranges for
-# unprivileged containers, and initialise storage and networking.
-# Idempotent: safe to re-run. Run as root: sudo host/setup.sh USER
+# One-time host setup: install Incus, give it ID ranges for unprivileged
+# containers, and initialise storage and networking. Supports Arch, Debian 13+,
+# Ubuntu 26.04+ (older releases lack incus-base) and Fedora. Idempotent: safe to re-run.
+# Run as root: sudo host/setup.sh USER POOL_SIZE
 set -euo pipefail
 
-user=${1:?usage: setup.sh USER}
+user=${1:?usage: setup.sh USER POOL_SIZE}
+pool_size=${2:?usage: setup.sh USER POOL_SIZE}
 here=$(cd "$(dirname "$0")" && pwd)
 
-# The storage pool lives on the host's btrfs root (see preseed.yaml).
-[[ $(findmnt -no FSTYPE --target /var/lib) == btrfs ]] || { echo "/var/lib must be on btrfs" >&2; exit 1; }
-
-# Arch supports no partial upgrades: installing from a stale package list can
-# 404 or link against missing libraries. This also upgrades the system; reboot
-# afterwards if the kernel changed, or Incus can't load its modules. Skipped
-# once installed, so re-running `make up` to repair doesn't upgrade the host.
-pacman -Q incus btrfs-progs >/dev/null 2>&1 || pacman -Syu --needed --noconfirm incus btrfs-progs
+# shellcheck source=/dev/null # the host's, not this repo's
+. /etc/os-release
+case " $ID ${ID_LIKE:-} " in
+  *" arch "*)
+    # Arch supports no partial upgrades: installing from a stale package list
+    # can 404 or link against missing libraries. This also upgrades the
+    # system; reboot afterwards if the kernel changed, or Incus can't load its
+    # modules. Skipped once installed, so a repair doesn't upgrade the host.
+    pacman -Q incus btrfs-progs >/dev/null 2>&1 || pacman -Syu --needed --noconfirm incus btrfs-progs
+    ;;
+  *" debian "* | *" ubuntu "*)
+    # incus-base runs containers; the incus package adds VM support (QEMU and
+    # its desktop libraries), which the sandbox doesn't use. Its recommended
+    # dnsmasq-base gives the sandbox's network DHCP.
+    dpkg -s incus-base btrfs-progs >/dev/null 2>&1 ||
+      { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y incus-base btrfs-progs; }
+    ;;
+  *" fedora "*)
+    rpm -q incus btrfs-progs >/dev/null 2>&1 || dnf install -y incus btrfs-progs
+    ;;
+  *" nixos "*)
+    echo "on NixOS, enable the flake's nixosModules.default and rebuild instead (see README)" >&2
+    exit 1
+    ;;
+  *)
+    echo "unsupported host distro: $ID (supported: Arch, Debian, Ubuntu, Fedora, NixOS)" >&2
+    exit 1
+    ;;
+esac
 
 # Unprivileged containers map their root to this host ID range, so root in the
 # sandbox owns nothing on the host.
+# Some packages start Incus on install, before these exist, so it restarts if
+# they changed.
+idmap_changed=
 for file in /etc/subuid /etc/subgid; do
-  grep -qx 'root:1000000:1000000000' "$file" || echo 'root:1000000:1000000000' >>"$file"
+  if ! grep -qx 'root:1000000:1000000000' "$file" 2>/dev/null; then
+    echo 'root:1000000:1000000000' >>"$file"
+    idmap_changed=1
+  fi
 done
 
 # incus.service (not only the socket) so containers with boot.autostart come
 # back after a host reboot.
 systemctl enable --now incus.socket incus.service
+[[ -z $idmap_changed ]] || systemctl restart incus.service
 usermod -aG incus-admin "$user"
 
-# Preseeding an initialised daemon would try to recreate the pool and bridge.
+# btrfs for copy-on-write snapshots: each one costs only what changed after
+# it. A btrfs root holds the pool directly, growing as needed. Elsewhere
+# Incus formats a sparse file as btrfs; it grows as used, up to POOL_SIZE.
 if ! incus storage show default >/dev/null 2>&1; then
-  incus admin init --preseed <"$here/preseed.yaml"
+  if [[ $(findmnt -no FSTYPE --target /var/lib) == btrfs ]]; then
+    incus storage create default btrfs source=/var/lib/incus/storage-pools/default
+  else
+    incus storage create default btrfs size="$pool_size"
+  fi
+fi
+# Preseeding an initialised daemon would try to recreate the bridge. JSON so
+# nix/module.nix can read it too; Incus parses it as YAML.
+if ! incus network show incusbr0 >/dev/null 2>&1; then
+  incus admin init --preseed <"$here/preseed.json"
 fi
