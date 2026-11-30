@@ -3,14 +3,15 @@ PREFIX ?= $(HOME)/.local
 DISTRO ?= images:debian/13
 VERSION := $(shell sed -n 's/^version=//p' bin/t3-sandbox)
 
-.PHONY: help install check packages test-host
+.PHONY: help install check packages test-host test-repos
 
 help:
 	@printf '%s\n' \
 	  'make install     Install t3-sandbox into PREFIX (default ~/.local; DESTDIR too)' \
 	  'make check       Lint the scripts' \
 	  'make packages    Build the .deb, .rpm and Arch package into out/packages' \
-	  'make test-host   Test host setup in a throwaway VM (DISTRO=images:debian/13)'
+	  'make test-host   Test host setup in a throwaway VM (DISTRO=images:debian/13)' \
+	  'make test-repos  Install this version from the published repos on each distro'
 
 # Copies, so the installed command doesn't change under a running sandbox
 # when this checkout does.
@@ -28,3 +29,6 @@ packages:
 
 test-host: packages
 	bash test/host-setup.sh $(DISTRO)
+
+test-repos:
+	for d in images:debian/13 images:ubuntu/26.04 images:fedora/45 images:archlinux; do bash test/repo-install.sh $$d $(VERSION) || exit 1; done

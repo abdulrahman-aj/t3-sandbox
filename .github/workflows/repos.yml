@@ -1,0 +1,41 @@
+name: Repos
+
+# Installs the latest release from the published repos, as the README tells
+# users to, after each release's Pages deploy, on demand, and on PRs that
+# change this check.
+on:
+  pull_request:
+    paths: [test/repo-install.sh, test/ci-incus.sh, .github/workflows/repos.yml]
+  workflow_run:
+    workflows: [Packages]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [images:debian/13, images:ubuntu/26.04, images:fedora/45, images:archlinux]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up Incus
+        run: bash test/ci-incus.sh
+      # The release that triggered this run, else the latest one.
+      - name: Install from the repos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          tag=${TAG:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}
+          sudo bash test/repo-install.sh "${{ matrix.image }}" "${tag#v}"
