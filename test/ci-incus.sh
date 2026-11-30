@@ -12,7 +12,7 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
 
 sudo apt-get update -q
-sudo apt-get install -yq --no-install-recommends incus qemu-system-x86 ovmf
+sudo apt-get install -yq incus qemu-system-x86 ovmf
 sudo incus admin init --auto
 # Docker's FORWARD policy drops traffic from Incus's bridge.
 sudo iptables -P FORWARD ACCEPT
