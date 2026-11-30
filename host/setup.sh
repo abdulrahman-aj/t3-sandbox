@@ -15,8 +15,8 @@ case " $ID ${ID_LIKE:-} " in
   *" arch "*)
     # Arch supports no partial upgrades: installing from a stale package list
     # can 404 or link against missing libraries. This also upgrades the
-    # system; reboot afterwards if the kernel changed, or Incus can't load its
-    # modules. Skipped once installed, so a repair doesn't upgrade the host.
+    # system, possibly the kernel (checked below). Skipped once installed, so
+    # a repair doesn't upgrade the host.
     pacman -Q incus btrfs-progs >/dev/null 2>&1 || pacman -Syu --needed --noconfirm incus btrfs-progs
     ;;
   *" debian "* | *" ubuntu "*)
@@ -38,6 +38,12 @@ case " $ID ${ID_LIKE:-} " in
     exit 1
     ;;
 esac
+# An upgrade that replaced the running kernel's modules (Arch removes them)
+# leaves Incus unable to load loop, btrfs or networking modules.
+if [[ ! -d /usr/lib/modules/$(uname -r) ]]; then
+  echo "the kernel was upgraded: reboot, then run t3-sandbox up again" >&2
+  exit 1
+fi
 
 # Unprivileged containers map their root to this host ID range, so root in the
 # sandbox owns nothing on the host.

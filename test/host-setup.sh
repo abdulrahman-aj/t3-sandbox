@@ -42,6 +42,13 @@ else
     *arch*) in_vm sh -c 'pacman -Syu --noconfirm && pacman -U --noconfirm /root/t3-sandbox/packages/*.pkg.tar.zst' ;;
     *) echo "no package for $image" >&2; exit 1 ;;
   esac
+  # Installing can upgrade the kernel (Arch), which needs the reboot that
+  # setup.sh asks for.
+  # shellcheck disable=SC2016 # expanded in the VM
+  if ! in_vm sh -c '[ -d "/usr/lib/modules/$(uname -r)" ]'; then
+    incus restart "$vm"
+    timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
+  fi
   # Twice: the second run must be a no-op that succeeds.
   in_vm bash "$share/host/setup.sh" root 20GiB
   in_vm bash "$share/host/setup.sh" root 20GiB
