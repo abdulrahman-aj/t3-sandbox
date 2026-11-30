@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Undo host/setup.sh: remove Incus. Run as root after destroying the sandbox.
+# Refuses unless Incus holds only what this setup creates (one project and
+# pool, and images it downloaded and cached), so it never deletes user data.
+set -euo pipefail
+# Incus translates its output; the checks below match English.
+export LC_ALL=C
+
+refuse() { echo "refusing to uninstall: $1" >&2; exit 1; }
+
+# Standalone assignments so a failed query aborts instead of reading as empty.
+instances=$(incus list --all-projects --format csv --columns n)
+projects=$(incus project list --format csv --columns n)
+pools=$(incus storage list --format csv --columns n)
+volumes=$(incus storage volume list default --all-projects --format csv --columns t)
+images=$(incus image list --all-projects --format csv --columns f)
+
+[[ -z $instances ]] || refuse "instances remain (make destroy)"
+[[ $projects == "default (current)" ]] || refuse "other Incus projects exist"
+[[ $pools == default ]] || refuse "other storage pools exist"
+# A plain loop: grep pipelines can pass this check on SIGPIPE under pipefail.
+while read -r type; do
+  [[ -z $type || $type == image ]] || refuse "non-image storage volumes exist"
+done <<<"$volumes"
+for image in $images; do
+  incus image info "$image" | grep -qx 'Cached: yes' || refuse "image $image wasn't downloaded by Incus"
+done
+
+read -rp "Remove Incus, its cached images, storage pool and network from this host? [y/N] " answer
+[[ $answer == [yY] ]] || exit 1
+
+for image in $images; do incus image delete "$image"; done
+incus profile device remove default root
+incus profile device remove default eth0
+incus storage delete default
+incus network delete incusbr0
+
+systemctl disable --now incus.service incus.socket
+pacman -Rns --noconfirm incus
+# The root entries in /etc/subuid and /etc/subgid stay: setup keeps them if
+# they already existed, so other user-namespace tools may rely on them, and
+# without Incus they grant nothing.

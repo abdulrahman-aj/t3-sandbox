@@ -10,25 +10,21 @@ device, and you link it in T3 like any other environment.
 Needs an Arch host with a btrfs root, Tailscale, `gh` logged in, a Git identity, and this repo cloned. The tailnet
 needs MagicDNS and HTTPS certificates turned on (admin console → DNS), because T3 links only over HTTPS.
 
-```sh
-make host-setup   # installs Incus (full pacman -Syu), storage, network; asks for sudo
-```
+Run `make up` in a terminal. It takes about 15 minutes and stops only for what needs you:
 
-If the upgrade installed a new kernel, reboot and run `make host-setup` again, since Incus can't start until then.
-Once it succeeds, log in again so your user picks up the `incus-admin` group.
+1. Your sudo password. It installs Incus with a full `pacman -Syu`. If that brings a new kernel, reboot and run
+   `make up` again, since Incus can't start until then.
+2. A Tailscale login link for the sandbox's own device.
+3. Claude and Codex sign-ins. Each machine gets its own login, because subscription refresh tokens rotate and a
+   shared copy would sign one machine out. The OpenCode Go key is copied from this host if it has one.
+4. Linking: it ends by printing the sandbox's HTTPS address and a one-time pairing code. Paste both into T3 on your
+   laptop.
+5. Antigravity: in T3, open t3-sandbox's Settings → Providers → Antigravity → Sign in. T3 gives `agy` a private
+   profile, so a terminal sign-in doesn't count.
 
-```sh
-make create       # creates the sandbox and installs tools; re-run to re-provision
-make connect      # Tailscale login URL, GitHub token, agent-config, T3 service
-```
-
-Then sign in to the providers once, inside the sandbox (`make shell`): `claude`, `codex login --device-auth`,
-`opencode auth login`. Antigravity signs in from T3's provider settings. Logins made here are separate from other
-machines, so refresh tokens aren't shared between them.
-
-Link the sandbox from T3 on your laptop at its HTTPS address, which
-`incus exec t3-sandbox -- tailscale serve status` prints (`https://t3-sandbox.<tailnet>.ts.net`). Get a one-time
-pairing code from `t3 pair --ttl 15m` inside the sandbox.
+Every step is idempotent, and each one is also its own target (`make help`). `make pair` prints a fresh code at
+any time. After the first `make up`, log out and back in before using the other targets, so your shell picks up the
+`incus-admin` group.
 
 ## Day to day
 
@@ -38,7 +34,8 @@ pairing code from `t3 pair --ttl 15m` inside the sandbox.
 | `make snapshot SNAP=name` | Snapshot before something risky |
 | `make snapshots` | List snapshots, including the daily ones |
 | `make restore SNAP=name` | Roll the whole sandbox back |
-| `make destroy` | Delete the sandbox and its snapshots |
+| `make destroy` | Delete the sandbox and its snapshots, logging its tailnet device out first |
+| `make uninstall` | Destroy the sandbox, then remove Incus and its data from the host |
 
 While the sandbox is running, Incus takes a snapshot every day and keeps it for two weeks. On btrfs, snapshots are
 copy-on-write and cheap.
