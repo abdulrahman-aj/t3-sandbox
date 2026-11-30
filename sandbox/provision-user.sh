@@ -32,8 +32,13 @@ if [[ -L $oc ]]; then
   echo "skipped: $oc is a link; add $note to its instructions yourself" >&2
 else
   [[ -e $oc ]] || echo '{}' >"$oc"
-  jq --arg n "$note" '.instructions = ((.instructions // []) - [$n] + [$n])' "$oc" >"$oc.tmp"
-  mv "$oc.tmp" "$oc"
+  # OpenCode accepts comments, which jq doesn't: skip rather than fail setup.
+  if jq --arg n "$note" '.instructions = ((.instructions // []) - [$n] + [$n])' "$oc" >"$oc.tmp" 2>/dev/null; then
+    mv "$oc.tmp" "$oc"
+  else
+    rm -f "$oc.tmp"
+    echo "skipped: $oc isn't plain JSON; add $note to its instructions yourself" >&2
+  fi
 fi
 gm=~/.gemini/GEMINI.md
 if [[ ! -e $gm || $(readlink "$gm") == "$note" ]]; then

@@ -18,24 +18,37 @@ git_email=$(git config user.email)
 # HTTPS, which T3 requires for linking from other machines.
 # Tagged, so tailnet rules for the user's own devices don't cover it: an
 # untagged sandbox could SSH into its host as the user. Tagging a device that
-# is already logged in takes one more login.
+# is already logged in takes one more login. --reset makes this the device's
+# whole configuration, so settings from an older run can't make it fail.
 tag=tag:t3-sandbox
-tagged() { incus exec "$name" -- sh -c "tailscale status --json | jq -e '.Self.Tags // [] | index(\"$tag\")'" >/dev/null 2>&1; }
-up=(tailscale up --hostname="$name" --ssh --operator=agent --advertise-tags="$tag")
-if ! tagged && incus exec "$name" -- sh -c 'tailscale status --json | jq -e ".BackendState == \"Running\""' >/dev/null 2>&1; then
+policy=$(dirname "$0")/tailnet-policy.md
+# jq inside, where it's installed; the host may not have it.
+# shellcheck disable=SC2016 # expanded by the sandbox's shell
+ts_jq() { incus exec "$name" -- sh -c 'tailscale status --json | jq "$@"' sh "$@"; }
+# shellcheck disable=SC2016 # a jq variable
+tagged() { ts_jq -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&1; }
+# The policy's test names the user's login, which only an untagged device
+# still shows.
+login=$(ts_jq -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
+show_policy() { sed "s/YOUR_LOGIN/${login:-you@example.com}/g" "$policy" >&2; }
+up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tag")
+if ! tagged && ts_jq -e '.BackendState == "Running"' >/dev/null 2>&1; then
   up+=(--force-reauth)
 fi
-# Its exit status says nothing about the tag, which is checked next.
-incus exec "$name" -- "${up[@]}" || true
+if ! incus exec "$name" -- "${up[@]}"; then
+  # Already tagged, so Tailscale's error above is the problem, not the policy.
+  tagged && exit 1
+fi
 if ! tagged; then
   echo "$name isn't tagged $tag yet." >&2
-  cat "$(dirname "$0")/tailnet-policy.md" >&2
+  show_policy
   exit 1
 fi
-# Tagged isn't enough: a policy rule from "*" still lets it reach everything.
+# Tagged isn't enough without the policy's other parts; a smoke check, since
+# the policy's test is what enforces it.
 if ! as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' >&2; then
   echo "$name can still reach your other devices." >&2
-  cat "$(dirname "$0")/tailnet-policy.md" >&2
+  show_policy
   exit 1
 fi
 
