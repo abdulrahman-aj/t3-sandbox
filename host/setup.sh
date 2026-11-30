@@ -12,8 +12,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 # Arch supports no partial upgrades: installing from a stale package list can
 # 404 or link against missing libraries. This also upgrades the system; reboot
-# afterwards if the kernel changed, or Incus can't load its modules.
-pacman -Syu --needed --noconfirm incus btrfs-progs
+# afterwards if the kernel changed, or Incus can't load its modules. Skipped
+# once installed, so re-running `make up` to repair doesn't upgrade the host.
+pacman -Q incus btrfs-progs >/dev/null 2>&1 || pacman -Syu --needed --noconfirm incus btrfs-progs
 
 # Unprivileged containers map their root to this host ID range, so root in the
 # sandbox owns nothing on the host.

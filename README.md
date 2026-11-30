@@ -12,8 +12,8 @@ needs MagicDNS and HTTPS certificates turned on (admin console → DNS), because
 
 Run `make up` in a terminal. It takes about 15 minutes and stops only for what needs you:
 
-1. Your sudo password. It installs Incus with a full `pacman -Syu`. If that brings a new kernel, reboot and run
-   `make up` again, since Incus can't start until then.
+1. Your sudo password. If Incus isn't installed, it installs it with a full `pacman -Syu`. If that brings a new
+   kernel, reboot and run `make up` again, since Incus can't start until then.
 2. A Tailscale login link for the sandbox's own device.
 3. Claude and Codex sign-ins. Each machine gets its own login, because subscription refresh tokens rotate and a
    shared copy would sign one machine out. The OpenCode Go key is copied from this host if it has one.
@@ -24,10 +24,11 @@ Run `make up` in a terminal. It takes about 15 minutes and stops only for what n
 
 The sandbox is named after the host, such as `myhost-sandbox`, and so is its tailnet device and HTTPS address
 (`https://myhost-sandbox.<tailnet>.ts.net`) when that name is free on the tailnet. To choose another, pass
-`NAME=…` to every target after `host-setup`. Every step is
-idempotent, and each one is also its own target (`make help`). `make pair` prints a fresh code at
-any time. After the first `make up`, log out and back in before using the other targets, so your shell picks up the
-`incus-admin` group.
+`NAME=…` to every target. Every step is idempotent: re-running `make up` needs no sudo once Incus is set up,
+re-provisions the sandbox, refreshes its GitHub token, puts T3's remote access back to the settings above, and
+asks only for sign-ins that are missing. That fixes most of what `make doctor` flags. `make pair` prints a fresh
+code at any time. After the first `make up`, log out and
+back in before using the other targets, so your shell picks up the `incus-admin` group.
 
 ## Day to day
 
@@ -36,8 +37,8 @@ any time. After the first `make up`, log out and back in before using the other 
 | `make shell` | Shell as the `agent` user |
 | `make doctor` | Check that the sandbox and T3 work, the sandbox updated in the last two days and every agent is signed in, with a fix for each failure |
 | `make update` | Update now instead of waiting for tonight, then run `make doctor`. Run `make snapshot` first for a fresh rollback point |
-| `make snapshot SNAP=name` | Snapshot before something risky |
-| `make snapshots` | List snapshots, including the daily ones |
+| `make snapshot SNAP=name` | Snapshot before something risky (`SNAP` is optional) |
+| `make restore` | List snapshots, including the daily ones |
 | `make restore SNAP=name` | Roll the whole sandbox back |
 | `make destroy` | Delete the sandbox and its snapshots, logging its tailnet device out first |
 | `make uninstall` | Destroy the sandbox, then remove Incus and its data from the host |
