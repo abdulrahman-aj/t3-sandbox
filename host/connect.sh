@@ -29,9 +29,11 @@ as_agent "git config --global user.email $(printf %q "$git_email")"
 if [[ -n $agent_config ]]; then
   as_agent "[ -d ~/agent-config ] || gh repo clone $(printf %q "$agent_config") ~/agent-config"
   # An existing clone of another repo would otherwise be installed silently.
-  # Its origin by URL: gh repo view alone may pick an upstream remote.
-  # shellcheck disable=SC2016 # expanded by the sandbox's shell
-  cloned=$(as_agent 'gh repo view "$(git -C ~/agent-config remote get-url origin)" --json nameWithOwner --jq .nameWithOwner')
+  # Its origin by URL: gh repo view alone may pick an upstream remote. A
+  # separate step, so a missing origin fails here instead of gh falling back
+  # to the current directory.
+  origin=$(as_agent 'git -C ~/agent-config remote get-url origin')
+  cloned=$(as_agent "gh repo view $(printf %q "$origin") --json nameWithOwner --jq .nameWithOwner")
   [[ ${cloned,,} == "${agent_config,,}" ]] ||
     { echo "/home/agent/agent-config in $name is a clone of $cloned, not $agent_config; delete it to switch" >&2; exit 1; }
   as_agent 'make -C ~/agent-config install'
