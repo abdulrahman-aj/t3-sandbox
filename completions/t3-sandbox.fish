@@ -1,5 +1,5 @@
 # fish completion for t3-sandbox. Commands and descriptions come from
-# `t3-sandbox help`, so they can't drift from the CLI.
+# `t3-sandbox help`, so they follow the commands it lists.
 function __t3_sandbox_commands
     # Descriptions start at column 19 of the help.
     t3-sandbox help 2>/dev/null | awk '/^  [a-z]/ { print $1 "\t" substr($0, 19) }'
@@ -11,7 +11,9 @@ function __t3_sandbox_snapshots
     # Same default sandbox name as bin/t3-sandbox.
     set -l name $T3_SANDBOX_NAME
     test -n "$name"; or set name (uname -n | cut -d. -f1)-sandbox
-    incus snapshot list $name -f csv -c n 2>/dev/null
+    # The awk undoes CSV quoting, for names with commas.
+    incus snapshot list $name -f csv -c n 2>/dev/null |
+        awk '{ if (sub(/^"/, "")) { sub(/"$/, ""); gsub(/""/, "\"") } print }'
 end
 
 complete -c t3-sandbox -f
