@@ -1,0 +1,19 @@
+description: T3 sandbox
+config:
+  # Lets Docker and Nix's build sandbox run inside the container.
+  security.nesting: "true"
+  boot.autostart: "true"
+  # A ceiling, not a reservation: unused memory stays with the host. Leaves
+  # the host room for its own work if an agent runs away.
+  limits.memory: 16GiB
+  # Copy-on-write snapshots on btrfs are cheap; these are the rollback net
+  # for an agent that breaks the system.
+  snapshots.schedule: "@daily"
+  snapshots.expiry: 2w
+  snapshots.pattern: auto-{{ creation_date|date:'2006-01-02' }}
+devices:
+  # Tailscale creates its network interface through TUN.
+  tun:
+    type: unix-char
+    source: /dev/net/tun
+    path: /dev/net/tun

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# One-time logins: Tailscale, GitHub, agent-config, and T3 remote access.
+# Idempotent: re-running refreshes the token and agent-config links.
+set -euo pipefail
+
+name=${1:?usage: connect.sh NAME}
+as_agent() { incus exec "$name" -- su - agent -c "$1"; }
+
+# Separate assignments so a missing identity fails before any login instead of giving
+# the sandbox an empty one that Git rejects at commit time.
+git_name=$(git config user.name)
+git_email=$(git config user.email)
+[[ -n $git_name && -n $git_email ]] || { echo "set git user.name and user.email on this host" >&2; exit 1; }
+
+# Joins the tailnet as its own device. Prints a login URL the first time.
+# The agent user is the operator so T3 can publish itself over Tailscale Serve
+# HTTPS, which T3 requires for linking from other machines.
+incus exec "$name" -- tailscale up --hostname="$name" --ssh --operator=agent
+
+# Reuses this host's GitHub login and identity so agents can clone and push.
+gh auth token | as_agent 'gh auth login --with-token && gh auth setup-git'
+as_agent "git config --global user.name $(printf %q "$git_name")"
+as_agent "git config --global user.email $(printf %q "$git_email")"
+
+# Personal instructions and skills, deployed the same way as on other machines.
+# Private repo, so it needs the GitHub login above.
+as_agent '[ -d ~/agent-config ] || gh repo clone abdulrahman-aj/agent-config ~/agent-config'
+as_agent 'make -C ~/agent-config install'
+
+# Background service on loopback, published to the tailnet over HTTPS: T3
+# refuses to link over plain http, and a pairing code is still the lock.
+as_agent 't3 up --no-lan --no-connect --yes'
+as_agent 'tailscale serve --bg --https=443 http://127.0.0.1:3773'
