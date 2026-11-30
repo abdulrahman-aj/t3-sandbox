@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Update everything installed in the sandbox. Runs as root inside it, from
-# t3-sandbox-update.service: nightly by its timer, on demand by `make update`.
+# t3-sandbox-update.service: nightly by its timer, on demand by `t3-sandbox update`.
 set -euo pipefail
 
 # Tailscale, Docker and gh come from apt too. Nobody is there to answer, so:
@@ -30,7 +30,7 @@ done
 # agent runs it again.
 su - agent -c 'mise self-update --yes && mise upgrade && t3 update --yes'
 
-# Time of the last successful update. make doctor fails once it's two days
+# Time of the last successful update. t3-sandbox doctor fails once it's two days
 # old, which catches a timer that stopped running or keeps failing, even after
 # a reboot clears systemd's failed state.
 touch /var/lib/t3-sandbox-updated

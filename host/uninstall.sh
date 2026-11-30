@@ -15,7 +15,7 @@ pools=$(incus storage list --format csv --columns n)
 volumes=$(incus storage volume list default --all-projects --format csv --columns t)
 images=$(incus image list --all-projects --format csv --columns f)
 
-[[ -z $instances ]] || refuse "instances remain (make destroy)"
+[[ -z $instances ]] || refuse "instances remain (t3-sandbox destroy)"
 [[ $projects == "default (current)" ]] || refuse "other Incus projects exist"
 [[ $pools == default ]] || refuse "other storage pools exist"
 # A plain loop: grep pipelines can pass this check on SIGPIPE under pipefail.

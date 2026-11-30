@@ -41,7 +41,7 @@ if [[ ! -e /nix/var/nix/profiles/default ]]; then
   curl -fsSL https://install.determinate.systems/nix | sh -s -- install --no-confirm
 fi
 
-# Keeps everything current without anyone running `make update`.
+# Keeps everything current without anyone running `t3-sandbox update`.
 dir=$(dirname "$0")
 install -m 0644 "$dir/t3-sandbox-update.service" "$dir/t3-sandbox-update.timer" /etc/systemd/system/
 systemctl daemon-reload

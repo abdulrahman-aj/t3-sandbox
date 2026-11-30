@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# One-time logins: Tailscale, GitHub, agent-config, and T3 remote access.
+# One-time logins: Tailscale, GitHub, agent config, and T3 remote access.
 # Idempotent: re-running refreshes the token and agent-config links.
 set -euo pipefail
 
-name=${1:?usage: connect.sh NAME}
+name=${1:?usage: connect.sh NAME [AGENT_CONFIG]}
+agent_config=${2:-}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 
 # Separate assignments so a missing identity fails before any login instead of giving
@@ -22,10 +23,21 @@ gh auth token | as_agent 'gh auth login --with-token && gh auth setup-git'
 as_agent "git config --global user.name $(printf %q "$git_name")"
 as_agent "git config --global user.email $(printf %q "$git_email")"
 
-# Personal instructions and skills, deployed the same way as on other machines.
-# Private repo, so it needs the GitHub login above.
-as_agent '[ -d ~/agent-config ] || gh repo clone abdulrahman-aj/agent-config ~/agent-config'
-as_agent 'make -C ~/agent-config install'
+# Optional personal agent instructions and skills: a GitHub repo (owner/name)
+# whose `make install` deploys them, as on your other machines. Cloned with
+# the GitHub login above, so it may be private.
+if [[ -n $agent_config ]]; then
+  as_agent "[ -d ~/agent-config ] || gh repo clone $(printf %q "$agent_config") ~/agent-config"
+  # An existing clone of another repo would otherwise be installed silently.
+  # Its origin by URL: gh repo view alone may pick an upstream remote. A
+  # separate step, so a missing origin fails here instead of gh falling back
+  # to the current directory.
+  origin=$(as_agent 'git -C ~/agent-config remote get-url origin')
+  cloned=$(as_agent "gh repo view $(printf %q "$origin") --json nameWithOwner --jq .nameWithOwner")
+  [[ ${cloned,,} == "${agent_config,,}" ]] ||
+    { echo "/home/agent/agent-config in $name is a clone of $cloned, not $agent_config; delete it to switch" >&2; exit 1; }
+  as_agent 'make -C ~/agent-config install'
+fi
 
 # Background service on loopback, published to the tailnet over HTTPS: T3
 # refuses to link over plain http, and a pairing code is still the lock.
