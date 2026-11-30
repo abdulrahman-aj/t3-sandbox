@@ -7,8 +7,6 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   start handling untrusted input.
 - [ ] **LAN access.** The sandbox can reach the host and the home LAN. An Incus network ACL that blocks private
   ranges (keeping internet and Tailscale) takes a few lines.
-- [ ] **Tailnet access.** The sandbox joins the tailnet as your own device, so tailnet policy lets it reach your other
-  devices like any of them. Tagging it (e.g. `tag:sandbox`) with inbound-only grants would stop that.
 - [ ] **Kernel boundary.** A container shares the host's kernel. That's fine against agent mistakes and weaker
   against deliberate prompt injection. `--vm` gives a real boundary at the cost of memory that grows to its cap and
   stays there.

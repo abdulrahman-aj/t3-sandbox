@@ -62,7 +62,9 @@ Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for 
 
 1. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
    run `t3-sandbox up` again, since Incus can't start until then.
-2. A Tailscale login link for the sandbox's own device.
+2. A Tailscale login link for the sandbox's own device, tagged `tag:t3-sandbox` so it can't reach your other
+   devices. The first time, `up` stops and prints a one-time tailnet policy change
+   ([host/tailnet-policy.md](host/tailnet-policy.md)); make it, run `up` again and log the sandbox in once more.
 3. Claude and Codex sign-ins. Each machine gets its own login, because subscription refresh tokens rotate and a
    shared copy would sign one machine out. The OpenCode Go key is copied from this host if it has one.
 4. Linking: it ends by printing the sandbox's HTTPS address and a one-time pairing code. Paste both into T3 on your
@@ -96,7 +98,7 @@ default, or `null` for a btrfs `/var/lib`.
 | Command | Does |
 | --- | --- |
 | `t3-sandbox shell` | Shell as the `agent` user |
-| `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox updated in the last two days and every agent is signed in, with a fix for each failure |
+| `t3-sandbox doctor` | Check that the sandbox and T3 work, it can't reach your other tailnet devices, it updated in the last two days and every agent is signed in, with a fix for each failure |
 | `t3-sandbox pair` | Print a fresh pairing code |
 | `t3-sandbox update` | Update now instead of waiting for tonight, then run `doctor`. Take a snapshot first for a fresh rollback point |
 | `t3-sandbox snapshot [name]` | Snapshot before something risky |
@@ -120,6 +122,10 @@ including the ones you take, is deleted after two weeks. On btrfs, snapshots are
 Ubuntu 26.04 rather than NixOS, because agents with root expect `apt install` and prebuilt binaries to work. Nix is
 installed too, so project flakes work. Also: Docker, `gh`, Tailscale, and mise with node, claude, codex, agy and
 opencode. T3's headless browser covers browser tasks.
+
+Agents are told where they are: [sandbox/AGENTS.md](sandbox/AGENTS.md) reaches Claude, Codex, OpenCode and agy
+through each one's system-level instructions, beside your agent-config. It says to work locally, which actions need
+you on the host, and to send fixes to the sandbox as pull requests to this repo.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions
 are in [TODO.md](TODO.md).
