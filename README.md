@@ -98,7 +98,7 @@ default, or `null` for a btrfs `/var/lib`.
 | Command | Does |
 | --- | --- |
 | `t3-sandbox shell` | Shell as the `agent` user |
-| `t3-sandbox doctor` | Check that the sandbox and T3 work, it can't reach your other tailnet devices, it updated in the last two days and every agent is signed in, with a fix for each failure |
+| `t3-sandbox doctor` | Check that the sandbox and T3 work, it can't reach your other tailnet devices on SSH or HTTPS, it updated in the last two days and every agent is signed in, with a fix for each failure |
 | `t3-sandbox pair` | Print a fresh pairing code |
 | `t3-sandbox update` | Update now instead of waiting for tonight, then run `doctor`. Take a snapshot first for a fresh rollback point |
 | `t3-sandbox snapshot [name]` | Snapshot before something risky |
@@ -124,7 +124,7 @@ installed too, so project flakes work. Also: Docker, `gh`, Tailscale, and mise w
 opencode. T3's headless browser covers browser tasks.
 
 Agents are told where they are: [sandbox/AGENTS.md](sandbox/AGENTS.md) reaches Claude, Codex, OpenCode and agy
-through each one's system-level instructions, beside your agent-config. It says to work locally, which actions need
+through hooks that add to your agent-config's instructions instead of replacing them. It says to work locally, which actions need
 you on the host, and to send fixes to the sandbox as pull requests to this repo.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions

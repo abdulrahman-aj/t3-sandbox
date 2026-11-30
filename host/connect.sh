@@ -30,7 +30,9 @@ tagged() { ts_jq -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&
 # The policy's test names the user's login, which only an untagged device
 # still shows.
 login=$(ts_jq -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
-show_policy() { sed "s/YOUR_LOGIN/${login:-you@example.com}/g" "$policy" >&2; }
+# Filled into the test line only, so the text explaining YOUR_LOGIN still
+# reads right; left for the user when unknown (a device never logged in).
+show_policy() { sed "${login:+/\"deny\"/s/YOUR_LOGIN/$login/g}" "$policy" >&2; }
 up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tag")
 if ! tagged && ts_jq -e '.BackendState == "Running"' >/dev/null 2>&1; then
   up+=(--force-reauth)

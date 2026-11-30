@@ -47,10 +47,10 @@ install -m 0644 "$dir/t3-sandbox-update.service" "$dir/t3-sandbox-update.timer" 
 systemctl daemon-reload
 systemctl enable --now t3-sandbox-update.timer
 
-# Tells every agent harness where it is (sandbox/AGENTS.md), through each
-# one's own system-level hook, beside the user's agent-config links:
-# Claude's managed instructions and Codex's system config here, OpenCode and
-# agy in provision-user.sh.
+# Tells every agent harness where it is (sandbox/AGENTS.md), through hooks
+# that add to the user's own instructions (agent-config) instead of replacing
+# them: system config for Claude, Codex and OpenCode here, and agy's rules
+# folder in provision-user.sh.
 install -D -m 0644 "$dir/AGENTS.md" /etc/t3-sandbox/AGENTS.md
 install -d /etc/claude-code
 ln -sfn /etc/t3-sandbox/AGENTS.md /etc/claude-code/CLAUDE.md
@@ -62,3 +62,6 @@ install -d /etc/codex
   cat "$dir/AGENTS.md"
   echo "'''"
 } >/etc/codex/config.toml
+# OpenCode combines "instructions" from every config file.
+install -d /etc/opencode
+echo '{"instructions": ["/etc/t3-sandbox/AGENTS.md"]}' >/etc/opencode/opencode.json
