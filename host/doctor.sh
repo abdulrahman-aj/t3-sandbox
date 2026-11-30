@@ -36,7 +36,7 @@ check "Tailscale device is tagged tag:t3-sandbox" "${fix}t3-sandbox up" \
 out=$(as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' 2>&1)
 case $? in
   0) echo "ok    $name opened no SSH or HTTPS connection to your online tailnet devices (smoke check)" ;;
-  1) echo "FAIL  $name connected to your other tailnet devices (${out//$'\n'/; })  ->  see $(dirname "$0")/tailnet-policy.md"
+  1) echo "FAIL  $name reached your other tailnet devices (${out//$'\n'/; })  ->  see $(dirname "$0")/tailnet-policy.md"
      failed=1 ;;
   *) echo "FAIL  isolation check didn't run in $name  ->  ${fix}t3-sandbox up"
      failed=1 ;;

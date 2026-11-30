@@ -10,6 +10,8 @@ through passwordless sudo, and none on the host: the container is the boundary.
   tools and T3 at about 04:00 (`systemctl list-timers t3-sandbox-update.timer`,
   `journalctl -u t3-sandbox-update`). `sudo systemctl start t3-sandbox-update` runs it now; if T3 gets a new
   version it restarts, which interrupts your turn, and T3 resumes the thread.
+  Provisioning rewrites `/etc/claude-code`, `/etc/codex/config.toml` and `/etc/opencode/opencode.json`, which
+  carry this note; put your own agent settings in your user config.
 - **Some things need the user.** These run on the host, as `t3-sandbox <command>`: `snapshot` before a risky
   change (a daily snapshot is taken at 03:00), `restore`, `doctor`, `up` (re-provision), and anything about the
   container's resources. Ask the user to run them.
