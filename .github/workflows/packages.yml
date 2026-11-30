@@ -75,17 +75,24 @@ jobs:
           install -d -m 700 "$GNUPGHOME"
           printenv PACKAGE_SIGNING_KEY | nix develop -c gpg --batch --import
           nix develop -c bash release/publish.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/site" "$RUNNER_TEMP/release"
-      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
-        with:
-          path: ${{ runner.temp }}/site
-      # Last, so a failure before it leaves nothing public and the job can
-      # simply be re-run.
+      # Before the Pages upload, which must be the job's last step: a re-run
+      # after a later failure would upload a second Pages artifact, which the
+      # deploy refuses. An existing release is complete (gh publishes it only
+      # after its assets upload), so a re-run skips it.
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
+          # Publishing an older tag would make it Latest, rolling every repo back.
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          newest=$(printf '%s\n' "${latest:-v0}" "$GITHUB_REF_NAME" | sort -V | tail -1)
+          [ "$newest" = "$GITHUB_REF_NAME" ] || { echo "$latest is newer than $GITHUB_REF_NAME" >&2; exit 1; }
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "$GITHUB_REF_NAME" --generate-notes "$RUNNER_TEMP"/release/*
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: ${{ runner.temp }}/site
 
   deploy:
     if: startsWith(github.ref, 'refs/tags/v')
