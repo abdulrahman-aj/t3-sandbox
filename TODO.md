@@ -19,6 +19,10 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
 - [ ] **Disk limit.** The sandbox's pool shares the host's root filesystem with no cap, so an agent
   filling it would break the host too, and snapshots keep deleted data for two weeks. Revisit with a
   bigger NVMe, or move to a fixed-size pool.
+- [ ] **Snapshot client hang.** On 2026-11-30, `incus snapshot create` sometimes hung for minutes, even with the
+  sandbox idle, while the daemon listed no operation. Other snapshots in the same 20 minutes took 0.04s. Only
+  `make snapshot` calls it now; the daily snapshot is the daemon's own. Find the cause in the daemon's log
+  (`/var/log/incus/incusd.log`, needs root) the next time it happens.
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
   including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.

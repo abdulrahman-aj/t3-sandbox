@@ -1,0 +1,11 @@
+[Unit]
+Description=Update the sandbox's packages, agent CLIs and T3
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# oneshot units have no start timeout by default; a hung run would block every
+# later one.
+TimeoutStartSec=1h
+ExecStart=/usr/bin/bash /usr/local/share/t3-sandbox/update.sh

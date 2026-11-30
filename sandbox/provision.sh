@@ -14,6 +14,13 @@ apt-get install -y --no-install-recommends \
   build-essential ca-certificates curl git gh jq python3 python3-venv \
   ripgrep stow sudo tmux unzip xz-utils docker.io docker-buildx
 
+# Containers keep running when the nightly update restarts dockerd. Written
+# only once, so agents' own daemon.json changes stay.
+if [[ ! -e /etc/docker/daemon.json ]]; then
+  echo '{"live-restore": true}' >/etc/docker/daemon.json
+  systemctl reload docker
+fi
+
 if ! id "$user" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash --groups sudo,docker "$user"
 fi
@@ -31,3 +38,9 @@ fi
 if [[ ! -e /nix/var/nix/profiles/default ]]; then
   curl -fsSL https://install.determinate.systems/nix | sh -s -- install --no-confirm
 fi
+
+# Keeps everything current without anyone running `make update`.
+dir=$(dirname "$0")
+install -m 0644 "$dir/t3-sandbox-update.service" "$dir/t3-sandbox-update.timer" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now t3-sandbox-update.timer

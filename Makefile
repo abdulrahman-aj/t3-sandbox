@@ -4,7 +4,7 @@ NAME ?= $(shell uname -n | cut -d. -f1)-sandbox
 IMAGE ?= images:ubuntu/26.04
 SNAP ?= manual
 
-.PHONY: help up host-setup create connect login pair shell status snapshot snapshots restore destroy uninstall check
+.PHONY: help up host-setup create connect login pair shell status doctor update snapshot snapshots restore destroy uninstall check
 
 help:
 	@printf '%s\n' \
@@ -16,6 +16,8 @@ help:
 	  'make pair        Print a one-time code to link the sandbox in T3' \
 	  'make shell       Open a shell in the sandbox as the agent user' \
 	  'make status      Show the sandbox state' \
+	  'make doctor      Check the sandbox, T3 and every sign-in, with fixes' \
+	  'make update      Update now instead of nightly, then run doctor' \
 	  'make snapshot    Snapshot the sandbox (SNAP=name)' \
 	  'make snapshots   List snapshots' \
 	  'make restore     Roll the sandbox back to a snapshot (SNAP=name)' \
@@ -50,6 +52,12 @@ shell:
 
 status:
 	incus list $(NAME)
+
+doctor:
+	bash host/doctor.sh $(NAME)
+
+update:
+	bash host/update.sh $(NAME)
 
 snapshot:
 	incus snapshot create $(NAME) $(SNAP)

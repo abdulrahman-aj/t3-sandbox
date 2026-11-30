@@ -20,6 +20,8 @@ state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { p
 
 dest=/usr/local/share/t3-sandbox
 incus exec "$name" -- mkdir -p "$dest"
-incus file push "$repo/sandbox/provision.sh" "$repo/sandbox/provision-user.sh" "$name$dest/"
+incus file push "$repo"/sandbox/* "$name$dest/"
+# The host's timezone, so the nightly update runs at night for you.
+incus exec "$name" -- timedatectl set-timezone "$(timedatectl show --property Timezone --value)"
 incus exec "$name" -- bash "$dest/provision.sh"
 incus exec "$name" -- su - agent -c "bash $dest/provision-user.sh"

@@ -34,13 +34,23 @@ any time. After the first `make up`, log out and back in before using the other 
 | Command | Does |
 | --- | --- |
 | `make shell` | Shell as the `agent` user |
+| `make doctor` | Check that the sandbox and T3 work, the sandbox updated in the last two days and every agent is signed in, with a fix for each failure |
+| `make update` | Update now instead of waiting for tonight, then run `make doctor`. Run `make snapshot` first for a fresh rollback point |
 | `make snapshot SNAP=name` | Snapshot before something risky |
 | `make snapshots` | List snapshots, including the daily ones |
 | `make restore SNAP=name` | Roll the whole sandbox back |
 | `make destroy` | Delete the sandbox and its snapshots, logging its tailnet device out first |
 | `make uninstall` | Destroy the sandbox, then remove Incus and its data from the host |
 
-While the sandbox is running, Incus takes a snapshot every day and keeps it for two weeks. On btrfs, snapshots are
+The sandbox updates itself every night at about 4:00 in the host's timezone: Ubuntu packages, mise and the agent
+CLIs, and T3. If the host was off then, the update runs shortly after it boots. T3 restarts only when it got a new
+version; a thread caught mid-command loses that command, and T3 resumes the thread so the agent runs it again (a
+command that was half done may be repeated). Docker containers usually keep running through Docker's own updates,
+thanks to Docker's live-restore, which provisioning turns on unless `/etc/docker/daemon.json` already exists.
+`make doctor` reports a sandbox that hasn't updated in two days.
+
+While the sandbox is running, Incus takes a snapshot every day at 3:00, an hour before the update. Every snapshot,
+including the ones you take, is deleted after two weeks. On btrfs, snapshots are
 copy-on-write and cheap.
 
 ## What's inside

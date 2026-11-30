@@ -7,8 +7,10 @@ config:
   # the host room for its own work if an agent runs away.
   limits.memory: 16GiB
   # Copy-on-write snapshots on btrfs are cheap; these are the rollback net
-  # for an agent that breaks the system.
-  snapshots.schedule: "@daily"
+  # for an agent that breaks the system. A fixed 03:00 (host time), an hour
+  # before the nightly update, so the newest snapshot predates it; @daily
+  # would pick an arbitrary hour.
+  snapshots.schedule: "0 3 * * *"
   snapshots.expiry: 2w
   snapshots.pattern: auto-{{ creation_date|date:'2006-01-02' }}
 devices:

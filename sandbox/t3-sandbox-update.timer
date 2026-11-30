@@ -1,0 +1,15 @@
+# Nightly, in the host's timezone (create.sh copies it), an hour after the
+# 03:00 Incus snapshot (profile.yaml), so that snapshot is the rollback when
+# the host was on at 03:00; otherwise the rollback is an older snapshot.
+# Persistent: a run missed while the host was off happens shortly after the
+# next boot, after an older snapshot.
+[Unit]
+Description=Update the sandbox nightly
+
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
