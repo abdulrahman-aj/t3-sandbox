@@ -4,14 +4,14 @@
 # host/create.sh, then check the sandbox they made. Covers what `t3-sandbox up`
 # does before its Tailscale and sign-in steps, which need a person.
 # Needs this host's Incus, about 8 GiB of free RAM and 35 GiB of disk.
-# Usage: test/host-setup.sh IMAGE [btrfs], such as images:debian/13. For
-# Fedora, use images:fedora/45/cloud: the plain image doesn't grow its root to
-# the disk. btrfs puts /var/lib/incus on a btrfs disk of its own, holding the
-# uncapped pool that 0.1.2 and older made there, which migrate-storage then
-# caps (not on NixOS).
+# Usage: test/host-setup.sh IMAGE [btrfs|btrfs-legacy], such as
+# images:debian/13. For Fedora, use images:fedora/45/cloud: the plain image
+# doesn't grow its root to the disk. btrfs puts /var/lib/incus on a btrfs disk
+# of its own (not on NixOS). btrfs-legacy also starts from the uncapped pool
+# that 0.1.2 and older made there, which migrate-storage then caps.
 set -euo pipefail
 
-image=${1:?usage: host-setup.sh IMAGE [btrfs]}
+image=${1:?usage: host-setup.sh IMAGE [btrfs|btrfs-legacy]}
 btrfs=${2:-}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 vm=t3s-test-$(tr -c 'a-z0-9\n' - <<<"${image#*:}")
@@ -78,7 +78,7 @@ else
     incus restart "$vm"
     timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
   fi
-  if [[ -n $btrfs ]]; then
+  if [[ $btrfs == btrfs-legacy ]]; then
     in_vm systemctl start incus.socket incus.service
     # What host/setup.sh made on a btrfs /var/lib until 0.1.2.
     in_vm incus storage create default btrfs source=/var/lib/incus/storage-pools/default </dev/null
@@ -89,9 +89,11 @@ else
 fi
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
-if [[ -n $btrfs ]]; then
+if [[ $btrfs == btrfs-legacy ]]; then
   echo y | in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_POOL_SIZE=20GiB t3-sandbox migrate-storage
   # The checks below need the restarted sandbox's services, Docker among them.
+  # systemctl answers once systemd has created its socket.
+  in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
   in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
 fi
 
@@ -100,7 +102,8 @@ in_vm sh -c 'findmnt -no FSTYPE --target /var/lib/incus; incus storage show defa
 in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
-  'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok'
+  'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok' ||
+  { in_vm incus exec test-sandbox -- systemctl status docker containerd --no-pager -n 30; exit 1; }
 in_vm t3-sandbox version
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.
@@ -120,7 +123,10 @@ in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M 2>/dev
 # Under 1 GiB left: the fill stopped at the limit, not for another reason.
 left=$(in_vm incus exec test-sandbox -- df -B1 --output=avail / | tail -1)
 ((left < 1 << 30)) || { echo "the fill stopped with $((left >> 20)) MiB left" >&2; exit 1; }
-lost=$((before - $(host_free)))
+after=$(host_free)
+lost=$((before - after))
 echo "the host lost $((lost >> 20)) MiB to a full sandbox and its snapshots"
 ((lost <= 20 << 30)) || { echo "more than the 20 GiB pool" >&2; exit 1; }
+# Also when the sandbox filled the host before reaching 20 GiB.
+((after >= 1 << 30)) || { echo "the host has $((after >> 20)) MiB left" >&2; exit 1; }
 echo "PASS $image${btrfs:+ ($btrfs)}"

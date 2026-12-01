@@ -22,21 +22,26 @@ running() { [[ $(incus list --format csv --columns ns | awk -F, -v n="$name" '$1
 # Incus reads a pool's config from stdin when it isn't a terminal, and would
 # wait for an agent's open pipe.
 create() { incus storage create "$@" </dev/null; }
-# Incus takes "40GiB" (binary) and "40GB" (decimal), as numfmt does without
-# the B.
-cap=$(numfmt --from=auto "${size%B}")
 
-if exists default && capped && ! exists "$tmp"; then
-  echo "$name's storage is already capped at $(incus storage get default size)"
-  exit 0
-fi
+# Checked before any change: Incus would reject a bad size only once the old
+# pool is gone. Incus takes "40GiB" (binary) and "40GB" (decimal), as numfmt
+# does without the B.
+[[ $size =~ ^[0-9]+([KMGTPE]iB|[kMGTPE]B)?$ ]] || die "POOL_SIZE must look like 40GiB, not $size"
+cap=$(numfmt --from=auto "${size%B}")
 
 if exists default && ! capped; then
   # Only what t3-sandbox puts there, so nothing else is moved or deleted.
+  # Standalone assignments so a failed query aborts instead of reading as
+  # empty.
+  projects=$(incus project list --format csv --columns n)
+  [[ $projects == "default (current)" ]] || die "refusing: other Incus projects exist"
+  volumes=$(incus storage volume list default --format csv --columns tn)
   while IFS=, read -r type vol; do
-    [[ $type == image || ($type == container && $vol == "$name") ]] ||
+    # Incus 6.0 also lists each snapshot, as NAME/SNAPSHOT.
+    [[ -z $type || $type == image || ($type == container && $vol == "$name") ||
+      ($type == "container (snapshot)" && $vol == "$name"/*) ]] ||
       die "refusing: pool default holds more than $name and cached images ($type $vol)"
-  done < <(incus storage volume list default --all-projects --format csv --columns tn)
+  done <<<"$volumes"
   # The temporary pool holds one copy at a time. It may grow to all but
   # 1 GiB of the free space, so a sandbox bigger than POOL_SIZE still fits
   # for the measurement below, and the host never fills up.
@@ -52,6 +57,7 @@ if exists default && ! capped; then
   fi
   if [[ $(pool) == "$tmp" ]]; then
     used=$(incus storage info "$tmp" --bytes | sed -n 's/^ *space used: "\([0-9]*\)"$/\1/p')
+    [[ $used =~ ^[0-9]+$ ]] || die "couldn't read how much of pool $tmp $name uses"
     # Room to keep working: a pool that starts nearly full is no use.
     if ((used > cap * 8 / 10)); then
       incus move "$name" --storage default
@@ -65,14 +71,13 @@ Raise T3_SANDBOX_POOL_SIZE, or delete old snapshots (t3-sandbox restore lists th
   # Image volumes are unpacked copies; the images themselves stay.
   while IFS=, read -r type vol; do
     [[ $type != image ]] || incus storage volume delete default "image/$vol"
-  done < <(incus storage volume list default --format csv --columns tn)
-  incus profile device remove default root
+  done <<<"$volumes"
+  ! incus profile device get default root pool >/dev/null 2>&1 || incus profile device remove default root
   incus storage delete default
 fi
-if ! exists default; then
-  create default btrfs size="$size"
+exists default || create default btrfs size="$size"
+incus profile device get default root pool >/dev/null 2>&1 ||
   incus profile device add default root disk path=/ pool=default
-fi
 if [[ $(pool) == "$tmp" ]]; then
   incus move "$name" --storage default
   # The move pinned the pool in the sandbox's own config; the profile's root
@@ -81,4 +86,4 @@ if [[ $(pool) == "$tmp" ]]; then
 fi
 ! exists "$tmp" || incus storage delete "$tmp"
 [[ -z $(pool) ]] || running || incus start "$name"
-echo "$name's storage is capped at $size"
+echo "$name's storage is capped at $(incus storage get default size)"

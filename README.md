@@ -100,9 +100,11 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
 `/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on
 any host filesystem. An agent that fills it gets "no space left" errors inside the sandbox, and the host keeps the
-rest of its disk. Space the sandbox frees goes back to the host unless a snapshot still holds it. To raise the
-limit later, run `incus storage set default size=60GiB`; it can't shrink. On NixOS the module's `poolSize` decides
-instead: a 100 GiB file by default, or `null` to put the storage straight on a btrfs `/var/lib` with no limit.
+rest of its disk. Space the sandbox frees goes back to the host unless a snapshot still holds it. Snapshots of the
+host's own filesystem are outside this limit: one that includes `/var/lib/incus` keeps old copies of the file. To
+raise the limit later, run `incus storage set default size=200GiB`; it can't shrink. On NixOS the module's
+`poolSize` decides instead: a 100 GiB file by default, or `null` to put the storage straight on a btrfs `/var/lib`
+with no limit.
 
 ### Capping an older sandbox
 

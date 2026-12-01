@@ -70,7 +70,7 @@ usermod -aG incus-admin "$user"
 # btrfs quota, which must be enabled for the whole filesystem and doesn't
 # count data that only snapshots keep.
 if ! incus storage show default >/dev/null 2>&1; then
-  incus storage create default btrfs size="$pool_size"
+  incus storage create default btrfs size="$pool_size" </dev/null
 fi
 # Preseeding an initialised daemon would try to recreate the bridge. JSON so
 # nix/module.nix can read it too; Incus parses it as YAML.
