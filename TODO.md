@@ -23,9 +23,6 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   depends on GNU ones. Deferred: no one needs it yet, and only a real Mac can test it, since GitHub's Apple Silicon
   runners can't nest VMs. Unknowns: Colima's storage driver (copy-on-write snapshots?) and Tailscale in the nested
   container.
-- [ ] **Disk limit.** On a host whose `/var/lib` is on btrfs, the sandbox's pool shares that filesystem with no cap,
-  so an agent filling it would break the host too, and snapshots keep deleted data for two weeks. Revisit with
-  a bigger NVMe; the fixed-size pool file that non-btrfs hosts get is the fix.
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
   including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.

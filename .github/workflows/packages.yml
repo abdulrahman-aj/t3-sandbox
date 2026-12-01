@@ -56,6 +56,14 @@ jobs:
           - images:fedora/45/cloud
           - images:archlinux/cloud
           - images:nixos/26.11
+        # Two jobs on a btrfs /var/lib, as Fedora and many Arch
+        # installs have: Fedora sets up from scratch, Arch moves the pool
+        # 0.1.2 made with migrate-storage.
+        include:
+          - image: images:fedora/45/cloud
+            args: btrfs
+          - image: images:archlinux/cloud
+            args: btrfs-legacy
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -66,7 +74,7 @@ jobs:
           path: out/packages
       - name: Set up Incus with KVM
         run: bash test/ci-incus.sh
-      - run: sudo bash test/host-setup.sh "${{ matrix.image }}"
+      - run: sudo bash test/host-setup.sh "${{ matrix.image }}" ${{ matrix.args }}
 
   # The only job with the signing key, and it waits for a reviewer other than
   # the tag's pusher (the `release` environment).
