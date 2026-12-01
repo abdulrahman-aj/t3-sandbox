@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepare a GitHub Actions Ubuntu runner for test/host-setup.sh: Incus able
-# to run VMs. The runner's free disk (about 70 GB of 145) fits the test VM,
-# so nothing preinstalled is deleted; that took over 3 minutes per job.
+# to run VMs. The runner's free disk fits the test VM (df below shows it), so
+# nothing preinstalled is deleted; that took over 3 minutes per job.
 set -euo pipefail
 
 # The runner's /dev/kvm is root-only.
