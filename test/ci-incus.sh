@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Prepare a GitHub Actions Ubuntu runner for test/host-setup.sh: Incus able
-# to run VMs, with room for one.
+# to run VMs. The runner's free disk fits the test VM (df below shows it), so
+# nothing preinstalled is deleted; that took over 3 minutes per job.
 set -euo pipefail
 
-# Preinstalled toolchains the test never uses; the VM needs the disk.
-sudo rm -rf /usr/local/lib/android /opt/hostedtoolcache /usr/share/dotnet /opt/ghc
 # The runner's /dev/kvm is root-only.
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
   sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
