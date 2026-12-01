@@ -32,8 +32,9 @@ vhost-vsock (as a module), btrfs, nftables and bridges
 
 The Linux scripts need a few changes for a host that isn't on the tailnet itself:
 
-- `doctor` checks T3 with `curl` to the sandbox's tailnet address from the host. The WSL distro has no Tailscale, so
-  the check must fall back to the sandbox's local Serve endpoint when the host isn't on the tailnet.
+- `doctor` checks T3 with `curl` to the sandbox's tailnet address from the host. The WSL distro has no Tailscale, and
+  T3 and Tailscale Serve listen only inside the container, so on a host off the tailnet the check must run `curl`
+  inside the sandbox instead.
 - `connect.sh` copies the host's Git identity and `gh` token into the sandbox. A fresh distro has neither, so the
   installer seeds them (below).
 - `T3_SANDBOX_VMS` and `T3_SANDBOX_NAME` must live in the distro's `~/.config/t3-sandbox/config`, not just the
@@ -67,22 +68,23 @@ reboot. Every step is safe to repeat.
 
 | Step | Who |
 |---|---|
-| Check Windows 11, firmware virtualization (`VirtualizationFirmwareEnabled`), free disk and WSL version | script |
+| Check Windows 11, at least 16 GiB of RAM, firmware virtualization (`VirtualizationFirmwareEnabled`), free disk and WSL version | script |
 | Turn on VT-x or AMD-V in the firmware if it's off | **user**, only if needed |
 | Relaunch elevated | **user** approves UAC |
 | Install or update WSL with `--web-download` or its MSI, so no Microsoft Store sign-in is needed | script |
-| Turn on Virtual Machine Platform if it's off, often already on with Windows 11's memory integrity | script |
+| Turn on Virtual Machine Platform if it's off. It's off on a clean Windows 11 and on if WSL or Docker Desktop was installed before | script |
 | Reboot, only if the previous step changed anything. A one-time elevated at-logon task resumes the script, so there's no second UAC prompt | **user** picks when |
 | Merge `.wslconfig` (see below) and report what changed | script |
 | `wsl --install -d Debian --name t3-sandbox --no-launch`, with `--location` if the user passes a drive | script |
-| As root, write `/etc/wsl.conf` (systemd on; interop, Windows PATH and automount off), create user `agent` with passwordless sudo, make it the default user | script |
+| As root: write `/etc/wsl.conf` (systemd on; interop, Windows PATH and automount off; default user `agent`), add the apt repo, install the package (it brings `sudo`, `git` and `gh`), create user `agent` with passwordless sudo | script |
+| `wsl --terminate t3-sandbox`, so systemd and the default user take effect | script |
 | Copy the Windows user's Git name, email and `gh auth token` into the distro if they exist | script |
 | Sign in to GitHub with `gh auth login` if Windows had no token | **user**, only if needed |
 | Write the distro's `~/.config/t3-sandbox/config`: `T3_SANDBOX_NAME=<computer>-win-sandbox`, and `T3_SANDBOX_VMS=1` if `/dev/kvm` exists | script |
-| Add the apt repo, install the package, run `t3-sandbox up` | script |
+| Run `t3-sandbox up` | script |
 | Sign in to Tailscale, then the agent providers, as on Linux | **user** |
 | Register the start-at-boot task (see below) | script |
-| Put `t3-sandbox.cmd` on the user's PATH, forwarding to `wsl.exe -d t3-sandbox -- t3-sandbox %*` | script |
+| Put `t3-sandbox.cmd` on the user's PATH. It handles `uninstall-windows` itself and forwards everything else to `wsl.exe -d t3-sandbox -- t3-sandbox %*` | script |
 
 The name differs from the Linux sandbox's on purpose: both boots usually share a computer name, and the default
 `<computer>-sandbox` would collide on the tailnet.
@@ -154,8 +156,8 @@ block Windows and the LAN. Unverified.
 
 The distro's disk is an `ext4.vhdx`, on `C:` unless the user passes `--location`. It grows on demand and doesn't
 shrink by itself. The storage pool cap (`T3_SANDBOX_POOL_SIZE`, default 100 GiB) still holds inside it, but space the
-sandbox frees isn't returned to Windows without a compact (`wsl --manage t3-sandbox --compact` in WSL 3.0, per its
-source) or sparse mode. WSL 3.0.2 re-enabled sparse mode as experimental
+sandbox frees isn't returned to Windows without a compact or sparse mode. `wsl --manage t3-sandbox --compact`
+compacts a stopped distro ([PR #40481](https://github.com/microsoft/WSL/pull/40481)), so it means a short outage. WSL 3.0.2 re-enabled sparse mode as experimental
 ([PR #41726](https://github.com/microsoft/WSL/pull/41726)), and a VHDX corruption report is still open
 ([#10609](https://github.com/microsoft/WSL/issues/10609)), so v1 leaves it off.
 
@@ -165,7 +167,8 @@ Two layers limit the sandbox:
 
 - **WSL's ceiling** in `.wslconfig`: `memory=` and `processors=`. WSL defaults to half of host RAM, which leaves the
   container less than its 16 GiB default limit on a 32 GiB machine once the WSL kernel, Debian and Incus take their
-  share. The installer sets `memory=` to the host's RAM minus 8 GiB and leaves `processors=` at all cores. Changing
+  share. The installer sets `memory=` to the larger of half the host's RAM and the host's RAM minus 8 GiB, and
+  leaves `processors=` at all cores. It refuses hosts with less than 16 GiB. Changing
   either needs `wsl --shutdown`, which restarts the sandbox, so the user rarely touches it.
 - **The sandbox's limits**, changed live with `t3-sandbox limits` as on Linux: memory, CPUs, CPU priority.
 
@@ -222,7 +225,7 @@ for turning on Virtual Machine Platform there.
    over Tailscale (a big file through T3's HTTPS) to catch MTU drops.
 6. **Resources.** Load the sandbox's CPU and memory, including a nested VM, then lower its limits live and watch the
    WSL VM's CPU and memory in Task Manager, without `wsl --shutdown`.
-7. **Disk.** Inside the sandbox, write and delete 10 GiB, then compact the VHDX and compare its size, to see whether
+7. **Disk.** Inside the sandbox, write and delete 10 GiB, then stop the distro, compact the VHDX and compare its size, to see whether
    freed space gets through both the btrfs pool and ext4.
 8. **Installer replay.** From a clean Windows, interrupt at the reboot and confirm the resume makes exactly one
    distro and one task, with one UAC prompt in total.
