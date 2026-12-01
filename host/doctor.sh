@@ -6,7 +6,7 @@ set -uo pipefail # no -e: a failed check must not hide the ones after it
 name=${1:?usage: doctor.sh NAME}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 # Fixes repeat a non-default name, so following them acts on this sandbox.
-fix=${T3_SANDBOX_NAME:+T3_SANDBOX_NAME=$T3_SANDBOX_NAME }
+fix=${T3_SANDBOX_NAME:+T3_SANDBOX_NAME=$(printf %q "$T3_SANDBOX_NAME") }
 
 failed=0
 check() {

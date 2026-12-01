@@ -81,12 +81,19 @@ picks up the `incus-admin` group.
 
 ### Settings
 
-Environment variables, read by every command:
+Read by every command from `~/.config/t3-sandbox/config`, one `NAME=value` per line (`#` starts a comment
+line), so they apply whichever shell you use. An environment variable of the same name overrides the file, even
+when empty: `T3_SANDBOX_AGENT_CONFIG= t3-sandbox up` skips the agent config once.
+
+```sh
+T3_SANDBOX_AGENT_CONFIG=you/agent-config
+```
+
 
 | Variable | Default | Does |
 | --- | --- | --- |
 | `T3_SANDBOX_NAME` | `<host>-sandbox` | The sandbox's name, which is also its tailnet device and HTTPS address (`https://<name>.<tailnet>.ts.net`) |
-| `T3_SANDBOX_AGENT_CONFIG` | unset | A GitHub repo (`owner/name`, may be private) cloned into the sandbox, whose `make install` deploys your agent instructions and skills |
+| `T3_SANDBOX_AGENT_CONFIG` | unset | A GitHub repo (`owner/name`, may be private; other hosts aren't supported) cloned into the sandbox, whose `make install` deploys your agent instructions and skills |
 | `T3_SANDBOX_POOL_SIZE` | `100GiB` | Storage limit on hosts without a btrfs `/var/lib`; read by the first `up` |
 | `T3_SANDBOX_IMAGE` | `images:ubuntu/26.04` | The sandbox's image |
 

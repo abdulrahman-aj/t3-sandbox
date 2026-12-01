@@ -7,9 +7,6 @@ if (( CURRENT == 2 )); then
   cmds=(${(f)"$(t3-sandbox help 2>/dev/null | awk '/^  [a-z]/ { print $1 ":" substr($0, 19) }')"})
   _describe command cmds
 elif (( CURRENT == 3 )) && [[ $words[2] == restore ]]; then
-  # Same default sandbox name as bin/t3-sandbox. The awk undoes CSV quoting,
-  # for names with commas.
-  snaps=(${(f)"$(incus snapshot list ${T3_SANDBOX_NAME:-${$(uname -n)%%.*}-sandbox} -f csv -c n 2>/dev/null |
-    awk '{ if (sub(/^"/, "")) { sub(/"$/, ""); gsub(/""/, "\"") } print }')"})
+  snaps=(${(f)"$(t3-sandbox _snapshots 2>/dev/null)"})
   compadd -a snaps
 fi
