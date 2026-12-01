@@ -83,7 +83,9 @@ in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 in_vm t3-sandbox version
-in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
+# An agent's shell has a pipe on stdin that never closes; snapshot must not
+# wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.
+in_vm bash -c 'timeout 60 env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe < <(sleep 600 </dev/null 2>/dev/null)'
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null

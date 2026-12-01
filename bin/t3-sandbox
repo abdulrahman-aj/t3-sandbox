@@ -93,7 +93,9 @@ case $cmd in
   shell) exec incus exec "$name" -- su - agent ;;
   pair) "${pair[@]}" ;;
   update) bash "$root/host/update.sh" "$name" ;;
-  snapshot) incus snapshot create "$name" "$@" ;;
+  # Without a terminal on stdin, incus reads snapshot config from it, so an
+  # agent's open pipe would make it wait forever.
+  snapshot) incus snapshot create "$name" "$@" </dev/null ;;
   restore) if (($#)); then incus snapshot restore "$name" "$1"; else incus snapshot list "$name"; fi ;;
   destroy) bash "$root/host/destroy.sh" "$name" ;;
   uninstall)
