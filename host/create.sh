@@ -12,17 +12,42 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 # NIC's ACL rejects DNS to the bridge on Incus 6.0.4 (Debian 13's), while the
 # bridge always lets its DHCP and DNS through. Created here, not by setup.sh,
 # so `up` adds it to hosts set up before it existed.
-incus network acl show t3-sandbox >/dev/null 2>&1 || incus network acl create t3-sandbox
-incus network acl edit t3-sandbox <"$repo/host/acl.yaml"
-if ! incus network show t3-sandbox >/dev/null 2>&1; then
-  incus network create t3-sandbox ipv4.address=auto ipv4.nat=true ipv6.address=none security.acls=t3-sandbox \
-    security.acls.default.egress.action=allow security.acls.default.ingress.action=allow
+# user.t3-sandbox=true marks the ACL and bridge as made here: a same-named one
+# from elsewhere is refused, not reused without the ACL or overwritten, and
+# uninstall.sh deletes only marked ones.
+ours() { [[ $(incus "$@" get t3-sandbox user.t3-sandbox 2>/dev/null) == true ]]; }
+refuse() {
+  echo "an Incus $1 named t3-sandbox exists that t3-sandbox didn't create; rename or delete it, then run up again" >&2
+  exit 1
+}
+if ! incus network acl show t3-sandbox >/dev/null 2>&1; then
+  incus network acl create t3-sandbox <"$repo/host/acl.yaml"
+elif ours network acl; then
+  incus network acl edit t3-sandbox <"$repo/host/acl.yaml"
+else
+  refuse "network ACL"
 fi
+if ! incus network show t3-sandbox >/dev/null 2>&1; then
+  incus network create t3-sandbox ipv4.address=auto ipv4.nat=true ipv6.address=none user.t3-sandbox=true
+elif ! ours network; then
+  refuse network
+fi
+# Every run, so the bridge can't be left without its ACL.
+incus network set t3-sandbox security.acls=t3-sandbox security.acls.default.egress.action=allow \
+  security.acls.default.ingress.action=allow
 incus profile show t3-sandbox >/dev/null 2>&1 || incus profile create t3-sandbox
 incus profile edit t3-sandbox <"$repo/host/profile.yaml"
 
 if ! incus info "$name" >/dev/null 2>&1; then
   incus launch "$image" "$name" --profile default --profile t3-sandbox
+fi
+# A NIC set on the sandbox itself overrides the profile's, and would keep it
+# on another network, outside the ACL. Not rewritten, as someone set it.
+devices=$(incus config device show "$name")
+if [[ $'\n'$devices == *$'\neth0:'* && $(incus config device get "$name" eth0 network) != t3-sandbox ]]; then
+  echo "$name has its own eth0 device, which keeps it off the t3-sandbox network and its ACL." >&2
+  echo "Remove it (incus config device remove $name eth0), then run up again." >&2
+  exit 1
 fi
 # Re-provisioning a stopped sandbox needs it running.
 # CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.

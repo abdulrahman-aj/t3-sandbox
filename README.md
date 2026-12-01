@@ -135,16 +135,23 @@ opencode. T3's headless browser covers browser tasks.
 
 The sandbox has its own Incus bridge, `t3-sandbox`, with a network ACL that rejects connections to private
 addresses: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, link-local 169.254.0.0/16 and 100.64.0.0/10, where tailnet
-addresses live. So the sandbox can't reach the host's services or other machines on your LAN. A host with a public
-address on one of its own interfaces is the exception: the sandbox reaches it there. The internet works, and so do
-the bridge's DHCP and DNS and Docker containers inside the sandbox. Tailnet traffic goes through the sandbox's own
-Tailscale, which the ACL doesn't see, so tailnet policy decides what it reaches there. On hosts set up before the
-ACL existed, the next `t3-sandbox up` moves the sandbox to the bridge, which changes its local IP address once.
+addresses live. So the sandbox can't reach the host's services or other machines on your LAN, and port isolation
+keeps sandboxes with different `T3_SANDBOX_NAME`s on one host apart. The internet works, and so do the bridge's
+DHCP and DNS and Docker containers inside the sandbox. Tailnet traffic goes through the sandbox's own Tailscale,
+which the ACL doesn't see, so tailnet policy decides what it reaches there. On hosts set up before the ACL existed,
+the next `t3-sandbox up` moves the sandbox to the bridge, which changes its local IP address once.
+
+Three gaps remain. A host with a public address on one of its own interfaces is reachable there.
+Incus lets DNS from the bridge through ahead of the ACL, to port 53 on any of the host's addresses, so a DNS server
+the host runs is reachable. And the ACL relies on Incus's nftables firewall, which Incus picks unless the host has
+legacy iptables rules and no nftables ones (`incus info | grep firewall` shows which). With the iptables one, the
+host's Tailscale may accept the sandbox's traffic to tailnet addresses before the ACL rejects it.
 
 Tailscale on the sandbox finds its peers through the internet. Your laptop, when it's on the same LAN as the host,
 can't connect to the sandbox through a LAN address, so it connects directly only if your router supports hairpin
-NAT. Otherwise the connection goes through a Tailscale DERP relay, which adds latency. Away from that LAN, NAT
-traversal makes direct connections as usual. `tailscale ping <sandbox name>` on the laptop shows which path it takes.
+NAT. Otherwise the connection goes through a relay: a Tailscale peer relay if your tailnet has one the sandbox can
+reach, or else DERP, which adds latency. Away from that LAN, NAT traversal makes direct connections as usual.
+`tailscale ping <sandbox name>` on the laptop shows which path it takes.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions
 are in [TODO.md](TODO.md).

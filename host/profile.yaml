@@ -24,3 +24,6 @@ devices:
     type: nic
     name: eth0
     network: t3-sandbox
+    # The ACL filters only traffic that leaves the bridge, so this keeps
+    # sandboxes on the same bridge (other T3_SANDBOX_NAMEs) apart.
+    security.port_isolation: "true"

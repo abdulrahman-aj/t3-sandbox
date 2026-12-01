@@ -4,6 +4,9 @@
 # through public addresses and DERP, and tailnet addresses route over its
 # own interface inside the sandbox, not this bridge.
 description: Rejects private destinations from the t3-sandbox
+config:
+  # Marks it as create.sh's.
+  user.t3-sandbox: "true"
 egress:
   # Private ranges (RFC 1918), link-local, and CGNAT, which holds tailnet
   # addresses: the host would route those into its own tailnet connection

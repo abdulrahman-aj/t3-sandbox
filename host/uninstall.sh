@@ -35,9 +35,12 @@ incus profile device remove default eth0
 incus storage delete default
 incus network delete incusbr0
 # create.sh's, in this order: the profile uses the bridge, which uses the ACL.
+# The bridge and ACL only if they carry its mark, so a same-named one stays.
 if incus profile show t3-sandbox >/dev/null 2>&1; then incus profile delete t3-sandbox; fi
-if incus network show t3-sandbox >/dev/null 2>&1; then incus network delete t3-sandbox; fi
-if incus network acl show t3-sandbox >/dev/null 2>&1; then incus network acl delete t3-sandbox; fi
+if [[ $(incus network get t3-sandbox user.t3-sandbox 2>/dev/null) == true ]]; then incus network delete t3-sandbox; fi
+if [[ $(incus network acl get t3-sandbox user.t3-sandbox 2>/dev/null) == true ]]; then
+  incus network acl delete t3-sandbox
+fi
 
 # shellcheck source=/dev/null # the host's, not this repo's
 . /etc/os-release
