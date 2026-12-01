@@ -11,6 +11,20 @@ prefix=$(dirname "$(dirname "$(readlink -f "$0")")")
 root=$prefix
 [[ -f $root/host/create.sh ]] || root=$prefix/share/t3-sandbox
 
+# Settings: T3_SANDBOX_*=value lines in this file, so they apply from any
+# shell, ssh or script. Set environment variables override it. Parsed, not
+# sourced, so it can only set these settings.
+config=${XDG_CONFIG_HOME:-$HOME/.config}/t3-sandbox/config
+if [[ -f $config ]]; then
+  # || [[ -n $key ]]: keeps a last line that has no newline.
+  while IFS='=' read -r key value || [[ -n $key ]]; do
+    [[ $key =~ ^T3_SANDBOX_[A-Z_]+$ && -z ${!key:-} ]] || continue
+    # One pair of surrounding quotes is dropped, as a shell would.
+    [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]] && value=${BASH_REMATCH[1]}
+    export "$key=$value"
+  done <"$config"
+fi
+
 # Also the tailnet device name, so sandboxes on different hosts don't collide.
 # Short host name: an FQDN's dots aren't valid in Incus or Tailscale names.
 name=${T3_SANDBOX_NAME:-$(uname -n | cut -d. -f1)-sandbox}
@@ -35,8 +49,9 @@ Usage: t3-sandbox COMMAND [ARG]
   uninstall       Destroy the sandbox, then remove Incus from this host
   version         Print the version
 
-Environment: T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE,
-T3_SANDBOX_IMAGE, T3_SANDBOX_AGENT_CONFIG (see the README).
+Settings, in the environment or ~/.config/t3-sandbox/config (see the README):
+T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE, T3_SANDBOX_IMAGE,
+T3_SANDBOX_AGENT_CONFIG.
 USAGE
 }
 
@@ -73,6 +88,9 @@ case $cmd in
     bash "$root/host/destroy.sh" "$name"
     sudo bash "$root/host/uninstall.sh"
     ;;
+  # For tab completion, so it uses this sandbox name: one snapshot per line,
+  # with CSV quoting undone for names with commas.
+  _snapshots) incus snapshot list "$name" -f csv -c n | awk '{ if (sub(/^"/, "")) { sub(/"$/, ""); gsub(/""/, "\"") } print }' ;;
   version | --version) echo "t3-sandbox $version" ;;
   help | -h | --help) usage ;;
   *)
