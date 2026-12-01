@@ -7,7 +7,7 @@ set -euo pipefail
 
 unit=t3-sandbox-desktop.service
 state=${XDG_RUNTIME_DIR:?run as the agent user, as in su - agent}/t3-sandbox-desktop
-# Installed on first use rather than by provisioning: about 600 MB that
+# Installed on first use rather than by provisioning: 530 MB that
 # sandboxes which never use the desktop don't carry. XFCE's core parts
 # without its file manager, whose thumbnailer pulls in Ghostscript.
 packages=(tigervnc-standalone-server tigervnc-tools novnc websockify dbus-x11 xfce4-session xfwm4

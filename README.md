@@ -146,14 +146,14 @@ also hand you the address. They take screenshots with `scrot` and click and type
 [sandbox/AGENTS.md](sandbox/AGENTS.md) tells them. `t3-sandbox desktop stop` ends the session, as does logging out
 of XFCE.
 
-The first start installs its packages, about 330 MB, which takes a minute. While running it uses about 200 MB of
-memory; stopped, it uses none. The display is a fixed 1280x800, so the agents' screen coordinates stay put; your
-browser scales it to fit.
+The first start installs its packages, which takes a minute or two: a 130 MB download that takes 530 MB of disk.
+While running it uses about 150 MB of memory; stopped, it uses none. The display is a fixed 1280x800, so the
+agents' screen coordinates don't change when you resize your window; your browser scales it to fit.
 
-The address is `https://<name>.<tailnet>.ts.net/desktop/`, served beside T3 on the same HTTPS port, so it's on the
-tailnet only. It carries a VNC password in the part after `#`, which browsers don't send to the server. The
-password is new on every start, so an address you shared stops working once the desktop restarts. It guards
-against other people on your tailnet, since anyone in the desktop has the agent's root.
+The address is under `https://<name>.<tailnet>.ts.net/desktop/`, served beside T3 on the same HTTPS port, so it's on
+the tailnet only. It carries a VNC password in the part after `#`, which browsers don't send to the server. The
+password is new on every start, so an address you shared stops working once the desktop restarts. It guards against
+other people on your tailnet, since anyone in the desktop has the agent's root.
 
 ## Working on this repo
 
