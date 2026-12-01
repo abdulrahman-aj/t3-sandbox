@@ -7,6 +7,17 @@ name=${1:?usage: create.sh NAME IMAGE}
 image=${2:?usage: create.sh NAME IMAGE}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
+# The sandbox gets a bridge of its own, so the ACL that keeps it off the host
+# and LAN applies to nothing else. On the bridge, not the sandbox's NIC: a
+# NIC's ACL rejects DNS to the bridge on Incus 6.0.4 (Debian 13's), while the
+# bridge always lets its DHCP and DNS through. Created here, not by setup.sh,
+# so `up` adds it to hosts set up before it existed.
+incus network acl show t3-sandbox >/dev/null 2>&1 || incus network acl create t3-sandbox
+incus network acl edit t3-sandbox <"$repo/host/acl.yaml"
+if ! incus network show t3-sandbox >/dev/null 2>&1; then
+  incus network create t3-sandbox ipv4.address=auto ipv4.nat=true ipv6.address=none security.acls=t3-sandbox \
+    security.acls.default.egress.action=allow security.acls.default.ingress.action=allow
+fi
 incus profile show t3-sandbox >/dev/null 2>&1 || incus profile create t3-sandbox
 incus profile edit t3-sandbox <"$repo/host/profile.yaml"
 

@@ -5,8 +5,6 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
 - [ ] **GitHub token.** The sandbox gets a copy of the host's token, which reaches every repo. It's stored in the
   sandbox's `gh` config and kept in its snapshots. Switch to a fine-grained PAT limited to chosen repos if agents
   start handling untrusted input.
-- [ ] **LAN access.** The sandbox can reach the host and the home LAN. An Incus network ACL that blocks private
-  ranges (keeping internet and Tailscale) takes a few lines.
 - [ ] **Tailnet access.** The sandbox joins the tailnet as your own device, so tailnet policy lets it reach your other
   devices like any of them. Tagging it (e.g. `tag:sandbox`) with inbound-only grants would stop that.
 - [ ] **Kernel boundary.** A container shares the host's kernel. That's fine against agent mistakes and weaker

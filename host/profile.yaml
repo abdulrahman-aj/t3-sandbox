@@ -19,3 +19,8 @@ devices:
     type: unix-char
     source: /dev/net/tun
     path: /dev/net/tun
+  # Its own bridge, whose ACL keeps it off the host and LAN (create.sh).
+  eth0:
+    type: nic
+    name: eth0
+    network: t3-sandbox

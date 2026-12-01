@@ -69,6 +69,28 @@ in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok'
+# The sandbox reaches the internet through its bridge's DNS, but not the
+# host (through its bridge or its LAN address) or the LAN (the VM's router).
+# A container on the default bridge must reach each of them, or a pass would
+# only mean nothing listens there. The host listens through Incus's API.
+in_vm incus exec test-sandbox -- curl -fsS -o /dev/null https://github.com
+in_vm incus config set core.https_address :8443
+in_vm incus launch images:ubuntu/26.04 probe
+in_vm timeout 120 sh -c 'until incus exec probe -- getent hosts github.com >/dev/null 2>&1; do sleep 2; done'
+bridge=$(in_vm incus network get t3-sandbox ipv4.address)
+# shellcheck disable=SC2016 # expanded by awk
+lan=$(in_vm ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
+# shellcheck disable=SC2016 # expanded by awk
+router=$(in_vm ip -4 route show default | awk '{ print $3; exit }')
+# Whether container $1 opens a TCP connection to address $2.
+# shellcheck disable=SC2016 # expanded by the container's bash
+connects() { in_vm incus exec "$1" -- timeout 5 bash -c 'exec 3<>"/dev/tcp/${0%:*}/${0##*:}"' "$2" 2>/dev/null; }
+for target in "${bridge%/*}:8443" "$lan:8443" "$router:53"; do
+  connects probe "$target" || { echo "FAIL a container on the default bridge can't reach $target" >&2; exit 1; }
+  if connects test-sandbox "$target"; then echo "FAIL the sandbox reaches $target" >&2; exit 1; fi
+done
+in_vm incus delete --force probe
+
 in_vm t3-sandbox version
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
 # Not grep -q: it would exit before the listing ends, and pipefail reports
