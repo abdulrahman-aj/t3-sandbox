@@ -23,6 +23,9 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   depends on GNU ones. Deferred: no one needs it yet, and only a real Mac can test it, since GitHub's Apple Silicon
   runners can't nest VMs. Unknowns: Colima's storage driver (copy-on-write snapshots?) and Tailscale in the nested
   container.
+- [ ] **Windows hosts.** A sandbox for when a dual-boot PC runs Windows: WSL2 with a Debian distro running the
+  Linux package, set up by one PowerShell command. Design and spike plan in [docs/windows.md](docs/windows.md);
+  it ships only if a real Windows 11 machine passes the KVM and start-at-boot gates.
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
   including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.
