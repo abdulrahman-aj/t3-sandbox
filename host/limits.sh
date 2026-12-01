@@ -5,21 +5,23 @@
 #
 # Three layers, each overriding the one before: built-in defaults, settings
 # (T3_SANDBOX_MEMORY, T3_SANDBOX_CPUS, T3_SANDBOX_CPU_PRIORITY), and
-# overrides from `t3-sandbox limits KEY=VALUE`. Settings live on profile
-# t3-sandbox-limits, which `up` and every change rewrite from the current
-# settings. Overrides live on the instance, so they outlast `up` until
-# `t3-sandbox limits reset` removes them.
+# overrides from `t3-sandbox limits KEY=VALUE`. Everything lives on the
+# instance, so one sandbox's limits never touch another's: the limits Incus
+# applies, and each override in a user.t3-sandbox.KEY key, which outlasts
+# `up` until `t3-sandbox limits reset` removes it. `up` and every change
+# apply the overrides and the current settings.
 #
-# Usage: limits.sh NAME MEMORY CPUS PRIORITY [sync | reset | KEY=VALUE...]
-# MEMORY, CPUS and PRIORITY are the settings; empty means the default. No
-# action shows the limits; sync only writes the profile (for create.sh).
+# Usage: limits.sh NAME MEMORY CPUS PRIORITY sync
+#        limits.sh NAME MEMORY CPUS PRIORITY cli [reset] [KEY=VALUE...]
+# MEMORY, CPUS and PRIORITY are the settings; empty means the default. cli
+# with no arguments shows the limits; sync applies them (for create.sh).
 set -euo pipefail
-# incus profile create reads YAML from a non-terminal stdin, so an agent's
-# open pipe would stall it.
+# incus reads YAML config from a non-terminal stdin, so an agent's open pipe
+# would stall it.
 exec </dev/null
 
 usage="usage: t3-sandbox limits [reset] [memory=SIZE] [cpus=N|all] [priority=low|normal]"
-name=${1:?usage: limits.sh NAME MEMORY CPUS PRIORITY [sync | reset | KEY=VALUE...]}
+name=${1:?usage: limits.sh NAME MEMORY CPUS PRIORITY sync|cli [ARG...]}
 shift
 die() { echo "t3-sandbox limits: $*" >&2; exit 1; }
 
@@ -65,25 +67,35 @@ for key in "${keys[@]}"; do
   err=$(invalid "${var[$key]}" "$key" "${setting[$key]}")
   [[ -z $err ]] || die "$err"
 done
+# Every CPU is all of them, however it's spelled.
+[[ ${setting[cpus]} != "$host_cpus" ]] || setting[cpus]=all
 
-action=show reset='' wants=()
+reset='' wants=()
 case ${1-} in
-  '') ;;
-  sync) action=sync ;;
-  *)
-    action=change
+  sync)
+    shift
+    (($# == 0)) || die "sync takes no arguments"
+    action=sync
+    ;;
+  cli)
+    shift
+    action=show
+    (($# == 0)) || action=change
     for arg in "$@"; do
-      if [[ $arg == reset ]]; then
-        reset=1
-      elif [[ $arg == *=* && " ${keys[*]} " == *" ${arg%%=*} "* ]]; then
-        err=$(invalid "${arg%%=*}" "${arg%%=*}" "${arg#*=}")
-        [[ -z $err ]] || die "$err"
-        wants+=("$arg")
-      else
-        die "unknown argument '$arg'"$'\n'"$usage"
-      fi
+      key=${arg%%=*} value=${arg#*=}
+      case $arg in
+        reset) reset=1 ;;
+        memory=* | cpus=* | priority=*)
+          err=$(invalid "$key" "$key" "$value")
+          [[ -z $err ]] || die "$err"
+          [[ $key != cpus || $value != "$host_cpus" ]] || value=all
+          wants+=("$key=$value")
+          ;;
+        *) die "unknown argument '$arg'"$'\n'"$usage" ;;
+      esac
     done
     ;;
+  *) die "unknown action '${1-}'" ;;
 esac
 
 # Our value of KEY from Incus's VALUE, the reverse of incus_value.
@@ -94,17 +106,16 @@ ours() {
     priority) case $2 in '' | 100%) echo normal ;; 1%) echo low ;; *) echo "allowance $2" ;; esac ;;
   esac
 }
-# Incus's value of KEY for an override. Unlike the profile, which just leaves
-# a key out, an override must spell out the opposite of a setting.
+# Incus's value of KEY; empty means the key is left unset.
 incus_value() {
   case $1 in
     memory) echo "$2" ;;
-    cpus) if [[ $2 == all ]]; then echo "$host_cpus"; else echo "$2"; fi ;;
+    cpus) [[ $2 == all ]] || echo "$2" ;;
     # cpu.weight = this percentage (Incus's ParseCPU). 1 against the 100
     # that the host's own slices get: under contention the host gets about
     # 99% of the CPU, while an idle host leaves the sandbox all of it.
     # limits.cpu.priority alone only lowers the weight to 90.
-    priority) if [[ $2 == low ]]; then echo 1%; else echo 100%; fi ;;
+    priority) [[ $2 == normal ]] || echo 1% ;;
   esac
 }
 same() {
@@ -116,44 +127,50 @@ yaml_get() {
   awk -v k="$2:" '{ sub(/^[ \t]+/, "") } index($0, k " ") == 1 { v = substr($0, length(k) + 2); gsub(/^["\047]|["\047]$/, "", v); print v }' <<<"$1"
 }
 
-state=
-if incus info "$name" >/dev/null 2>&1; then
-  # CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.
-  state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { print $2 }')
-elif [[ $action != sync ]]; then
-  die "$name doesn't exist: run t3-sandbox up"
-fi
+if ! incus info "$name" >/dev/null 2>&1; then die "$name doesn't exist: run t3-sandbox up"; fi
+# CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.
+state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { print $2 }')
 
-declare -A override=() effective=()
+# applied: Incus's own values on the instance; effective: ours, after
+# profiles (a sandbox from 0.1.2 has its memory limit on profile t3-sandbox
+# until this first runs); override: ours, from user.t3-sandbox.KEY.
+declare -A applied=() effective=() override=()
 read_config() {
   local local_cfg eff_cfg key
   local_cfg=$(incus config show "$name")
   eff_cfg=$(incus config show --expanded "$name")
   for key in "${keys[@]}"; do
-    override[$key]=$(yaml_get "$local_cfg" "${incus_key[$key]}")
+    applied[$key]=$(yaml_get "$local_cfg" "${incus_key[$key]}")
     effective[$key]=$(ours "$key" "$(yaml_get "$eff_cfg" "${incus_key[$key]}")")
+    override[$key]=$(yaml_get "$local_cfg" "user.t3-sandbox.$key")
   done
 }
+read_config
 
 # Memory the sandbox can't give back: anon and shared memory (Incus gives a
 # capped container no swap), kernel memory, and mapped files (the code of
 # running programs, which it would page in again at once). The rest is file
-# cache that the kernel drops under a lower limit. Then cache, and CPU time
-# in microseconds. Read inside the sandbox, where its cgroup namespace shows
-# its own cgroup at the root.
+# cache that the kernel drops under a lower limit. Prints that, the cache,
+# and CPU time in microseconds; fails unless it read all of them. Read inside
+# the sandbox, where its cgroup namespace shows its own cgroup at the root.
 stats() {
-  incus exec "$name" -- cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.stat /sys/fs/cgroup/cpu.stat |
-    awk 'NR == 1 { cur = $1 } { s[$1] = $2 }
-      END { held = cur - s["active_file"] - s["inactive_file"] + s["file_mapped"]; if (held > cur) held = cur
-            print held, cur - held, s["usage_usec"] }'
+  local raw
+  raw=$(incus exec "$name" -- cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.stat /sys/fs/cgroup/cpu.stat) ||
+    return 1
+  awk 'NR == 1 { cur = $1 } { s[$1] = $2 }
+    END {
+      if (cur !~ /^[0-9]+$/ || !("active_file" in s) || !("inactive_file" in s) || !("file_mapped" in s) ||
+          !("usage_usec" in s)) exit 1
+      held = cur - s["active_file"] - s["inactive_file"] + s["file_mapped"]; if (held > cur) held = cur
+      print held, cur - held, s["usage_usec"]
+    }' <<<"$raw"
 }
 
-if [[ -n $state ]]; then read_config; fi
-if [[ $action == change ]]; then
-  declare -A new=()
+if [[ $action != show ]]; then
+  declare -A new=() target=()
   for key in "${keys[@]}"; do
-    new[$key]=
-    [[ -n $reset ]] || new[$key]=${override[$key]:+$(ours "$key" "${override[$key]}")}
+    new[$key]=${override[$key]}
+    [[ -z $reset ]] || new[$key]=
   done
   for want in "${wants[@]}"; do
     key=${want%%=*} value=${want#*=}
@@ -161,58 +178,53 @@ if [[ $action == change ]]; then
     # applies again when it changes.
     if same "$key" "$value" "${setting[$key]}"; then new[$key]=; else new[$key]=$value; fi
   done
-fi
+  for key in "${keys[@]}"; do target[$key]=${new[$key]:-${setting[$key]}}; done
 
-# A memory limit below what the sandbox holds is one Incus applies anyway:
-# the kernel drops cache, then kills processes in the sandbox (maybe T3 or
-# an agent) until the rest fits. Refused instead, with 10% headroom so the
-# programs' own files still fit in cache.
-if [[ $action != show && $state == RUNNING ]]; then
-  target=${setting[memory]}
-  [[ $action != change || -z ${new[memory]} ]] || target=${new[memory]}
-  target_bytes=$(bytes "$target")
-  current_bytes=$(bytes "${effective[memory]}" || echo $((1 << 62)))
-  if ((target_bytes < current_bytes)); then
-    read -r held _ _ < <(stats) || die "couldn't read $name's memory use"
-    need=$((held + held / 10))
-    if ((target_bytes < need)); then
-      die "memory=$target is below the $(human "$held") that $name's processes hold. The kernel would kill" \
-        "processes in the sandbox, maybe T3 or an agent, until they fit. Pick $(((need >> 30) + 1))GiB or more, or" \
-        "stop work in the sandbox first."
+  # A memory limit below what the sandbox holds is one Incus applies anyway:
+  # the kernel drops cache, then kills processes in the sandbox (maybe T3 or
+  # an agent) until the rest fits. Refused instead, with 10% headroom so the
+  # programs' own files still fit in cache.
+  if [[ $state == RUNNING ]]; then
+    target_bytes=$(bytes "${target[memory]}")
+    current_bytes=$(bytes "${effective[memory]}" || echo $((1 << 62)))
+    if ((target_bytes < current_bytes)); then
+      out=$(stats) || die "couldn't read $name's memory use, so the memory limit is unchanged"
+      read -r held _ _ <<<"$out"
+      need=$((held + held / 10))
+      if ((target_bytes < need)); then
+        die "memory=${target[memory]} is below the $(human "$held") that $name's processes hold. The kernel" \
+          "would kill processes in the sandbox, maybe T3 or an agent, until they fit. Pick" \
+          "$(((need >> 30) + 1))GiB or more, or stop work in the sandbox first."
+      fi
     fi
   fi
-fi
 
-if [[ $action == sync || $action == change ]]; then
-  incus profile show t3-sandbox-limits >/dev/null 2>&1 || incus profile create t3-sandbox-limits >/dev/null
-  # One edit, so the settings change together and keys turned off go away.
-  {
-    echo "description: Limits from t3-sandbox settings; t3-sandbox limits overrides them on the instance"
-    echo "config:"
-    echo "  limits.memory: \"${setting[memory]}\""
-    [[ ${setting[cpus]} == all ]] || echo "  limits.cpu: \"${setting[cpus]}\""
-    [[ ${setting[priority]} == normal ]] || echo "  limits.cpu.allowance: \"$(incus_value priority low)\""
-  } | incus profile edit t3-sandbox-limits
-fi
-
-if [[ $action == change ]]; then
-  sets=()
+  # Every value goes in one set, so Incus applies them in one update and the
+  # memory limit goes straight to the checked value. Only keys that are being
+  # removed (never limits.memory) need unsets after it.
+  sets=() unsets=()
   for key in "${keys[@]}"; do
+    value=$(incus_value "$key" "${target[$key]}")
+    if [[ -n $value ]]; then
+      [[ $value == "${applied[$key]}" ]] || sets+=("${incus_key[$key]}=$value")
+    elif [[ -n ${applied[$key]} ]]; then
+      unsets+=("${incus_key[$key]}")
+    fi
     if [[ -n ${new[$key]} ]]; then
-      value=$(incus_value "$key" "${new[$key]}")
-      [[ $value == "${override[$key]}" ]] || sets+=("${incus_key[$key]}=$value")
+      [[ ${new[$key]} == "${override[$key]}" ]] || sets+=("user.t3-sandbox.$key=${new[$key]}")
     elif [[ -n ${override[$key]} ]]; then
-      incus config unset "$name" "${incus_key[$key]}"
+      unsets+=("user.t3-sandbox.$key")
     fi
   done
   ((${#sets[@]} == 0)) || incus config set "$name" "${sets[@]}"
+  for key in "${unsets[@]}"; do incus config unset "$name" "$key"; done
   read_config
 fi
 
 if [[ $action == sync ]]; then
   kept=
   for key in "${keys[@]}"; do
-    [[ -z ${override[$key]-} ]] || kept+=" $key=$(ours "$key" "${override[$key]}")"
+    [[ -z ${override[$key]} ]] || kept+=" $key=${override[$key]}"
   done
   [[ -z $kept ]] || echo "Overrides from t3-sandbox limits stay:$kept. t3-sandbox limits reset removes them."
   exit 0
@@ -221,10 +233,12 @@ fi
 declare -A use=([memory]=stopped [cpus]='' [priority]='')
 if [[ $state == RUNNING ]]; then
   start=$(date +%s%N)
-  read -r _ _ cpu0 < <(stats) || die "couldn't read $name's resource use"
+  out0=$(stats) || die "couldn't read $name's resource use"
   sleep 1
-  read -r held cache cpu1 < <(stats) || die "couldn't read $name's resource use"
+  out1=$(stats) || die "couldn't read $name's resource use"
   end=$(date +%s%N)
+  read -r _ _ cpu0 <<<"$out0"
+  read -r held cache cpu1 <<<"$out1"
   use[memory]="$(human "$held") + $(human "$cache") cache"
   use[cpus]=$(awk -v c=$((cpu1 - cpu0)) -v t=$((end - start)) 'BEGIN { printf "%.1f", c * 1000 / t }')
 fi

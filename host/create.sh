@@ -9,19 +9,21 @@ exec </dev/null
 name=${1:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY]}
 image=${2:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY]}
 repo=$(cd "$(dirname "$0")/.." && pwd)
+settings=("${3-}" "${4-}" "${5-}")
 
-# First, so an invalid setting stops `up` before it changes anything.
-bash "$repo/host/limits.sh" "$name" "${3-}" "${4-}" "${5-}" sync
 incus profile show t3-sandbox >/dev/null 2>&1 || incus profile create t3-sandbox
+limits() { bash "$repo/host/limits.sh" "$name" "${settings[@]}" sync; }
+# Before the profile edit, so an invalid setting stops `up` before it changes
+# anything, and a sandbox from 0.1.2, whose memory limit was on the profile,
+# has it on the instance before the edit removes it.
+if incus info "$name" >/dev/null 2>&1; then limits; fi
 incus profile edit t3-sandbox <"$repo/host/profile.yaml"
 
 if ! incus info "$name" >/dev/null 2>&1; then
-  incus launch "$image" "$name" --profile default --profile t3-sandbox --profile t3-sandbox-limits
+  # Created stopped, so it starts with its limits.
+  incus create "$image" "$name" --profile default --profile t3-sandbox
+  limits
 fi
-# Sandboxes made before the limits profile existed. Not grep -q, whose early
-# exit pipefail would report; any indentation, which differs in Incus 7.
-incus config show "$name" | grep -Ex '[[:space:]]*- t3-sandbox-limits' >/dev/null ||
-  incus profile add "$name" t3-sandbox-limits
 # Re-provisioning a stopped sandbox needs it running.
 # CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.
 state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { print $2 }')

@@ -60,7 +60,7 @@ check "Antigravity is signed in (T3's last check)" "T3: $name Settings -> Provid
   as_agent 'jq -e ".auth.status == \"authenticated\"" ~/.t3/caches/antigravity.json'
 
 echo
-bash "$(dirname "$0")/limits.sh" "$name" "${T3_SANDBOX_MEMORY:-}" "${T3_SANDBOX_CPUS:-}" "${T3_SANDBOX_CPU_PRIORITY:-}" ||
+bash "$(dirname "$0")/limits.sh" "$name" "${T3_SANDBOX_MEMORY:-}" "${T3_SANDBOX_CPUS:-}" "${T3_SANDBOX_CPU_PRIORITY:-}" cli ||
   failed=1
 
 exit $failed

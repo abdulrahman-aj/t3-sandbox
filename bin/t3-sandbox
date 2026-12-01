@@ -104,7 +104,7 @@ case $cmd in
   # agent's open pipe would make it wait forever.
   snapshot) incus snapshot create "$name" "$@" </dev/null ;;
   restore) if (($#)); then incus snapshot restore "$name" "$1"; else incus snapshot list "$name"; fi ;;
-  limits) bash "$root/host/limits.sh" "$name" "${settings[@]}" "$@" ;;
+  limits) bash "$root/host/limits.sh" "$name" "${settings[@]}" cli "$@" ;;
   destroy) bash "$root/host/destroy.sh" "$name" ;;
   migrate-storage) bash "$root/host/migrate-storage.sh" "$name" "$pool_size" ;;
   uninstall)

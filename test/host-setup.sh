@@ -163,10 +163,14 @@ in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/p
 in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
 [[ $(cg memory.max) == 4294967296 && $(cg cpu.weight) == 100 ]]
 cpus_are 2
-# reset drops the overrides and applies the settings as they are now.
+# reset drops the overrides and applies the settings as they are now, also
+# to a sandbox from 0.1.2, which had its memory limit on the profile.
+in_vm incus profile set t3-sandbox limits.memory=16GiB
+in_vm incus config unset test-sandbox limits.memory
 in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_MEMORY=6GiB t3-sandbox limits reset
 [[ $(cg memory.max) == 6442450944 && $(cg cpu.weight) == 1 ]]
 cpus_are "$host_cpus"
+in_vm incus profile unset t3-sandbox limits.memory
 limits reset
 [[ $(cg memory.max) == 17179869184 ]]
 limits
