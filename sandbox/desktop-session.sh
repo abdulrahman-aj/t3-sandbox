@@ -16,6 +16,8 @@ if xdotool getdisplaygeometry >/dev/null 2>&1 || curl -so /dev/null http://127.0
   echo "display $DISPLAY or port 6080 is already in use" >&2
   exit 1
 fi
+# Tells the unit's cleanup that this desktop ran (desktop.sh _stopped).
+touch "$state/started"
 
 # A new password each start, so an address shared before stops working.
 # Made here, once per start, so callers that start the unit at the same time

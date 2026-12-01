@@ -11,15 +11,8 @@ NotifyAccess=all
 RuntimeDirectory=t3-sandbox-desktop
 RuntimeDirectoryMode=0700
 ExecStart=/usr/local/share/t3-sandbox/desktop-session.sh
-# On the tailnet at /desktop beside T3's "/", so it uses T3's HTTPS port
-# and address. Here rather than in t3-sandbox-desktop, so the path goes away
-# however the desktop stops, logging out of XFCE included. "-": a sandbox
-# not on Tailscale (as in the tests) still gets the desktop locally, and
-# t3-sandbox-desktop checks that the path exists before printing it. The
-# timeout because serve can wait for HTTPS to be turned on in the tailnet.
-ExecStartPost=-timeout 10 tailscale serve --bg --https=443 --set-path=/desktop http://127.0.0.1:6080
-ExecStopPost=-timeout 10 tailscale serve --https=443 --set-path=/desktop off
-# XFCE apps that agents start from their own shells reach the agent's shared
-# session bus, which then starts xfconfd for them; it would outlive the
-# desktop. Nothing else in the sandbox uses it.
-ExecStopPost=-pkill -u agent -x xfconfd
+# Adds and removes the tailnet path (/desktop) here, so it follows the
+# desktop however it stops, logging out of XFCE included. "-": the desktop
+# still works locally without it, and t3-sandbox-desktop reports it.
+ExecStartPost=-/usr/local/share/t3-sandbox/desktop.sh _publish
+ExecStopPost=-/usr/local/share/t3-sandbox/desktop.sh _stopped
