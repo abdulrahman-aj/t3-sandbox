@@ -97,11 +97,12 @@ fail() { echo "FAIL $*" >&2; exit 1; }
 # shellcheck disable=SC2016 # expanded by the container's bash
 connects() { in_vm incus exec "$1" -- timeout 5 bash -c ': <>"/dev/tcp/${0%:*}/${0##*:}"' "$2" 2>/dev/null; }
 # Whether container $1 reaches github.com but not address $2. In one exec, so
-# a failed exec or a lost network fails the test instead of passing as blocked.
+# a failed exec or a lost network fails the test instead of passing as blocked,
+# and only a refused (1) or timed out (124) connection counts as blocked.
 # shellcheck disable=SC2016 # expanded by the container's bash
 blocked() {
   in_vm incus exec "$1" -- bash -c 'timeout 5 bash -c ": <>/dev/tcp/github.com/443" || exit 2
-    ! timeout 5 bash -c ": <>/dev/tcp/${0%:*}/${0##*:}"' "$2" 2>/dev/null
+    timeout 5 bash -c ": <>/dev/tcp/${0%:*}/${0##*:}"; s=$?; [ "$s" = 1 ] || [ "$s" = 124 ]' "$2" 2>/dev/null
 }
 for target in "${bridge%/*}:8443" "$lan:8443" "$router:53"; do
   connects probe "$target" || fail "a container on the default bridge can't reach $target"
@@ -114,7 +115,7 @@ in_vm incus delete --force probe peer
 
 # Re-running up: a NIC set on the sandbox itself must stop it, and without one
 # it must succeed, reusing the bridge and ACL it made.
-in_vm incus config device override test-sandbox eth0 network=incusbr0
+in_vm incus config device override test-sandbox eth0
 if in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04; then fail "up accepted a NIC set on the sandbox"; fi
 in_vm incus config device remove test-sandbox eth0
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
@@ -125,4 +126,8 @@ in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null
+# Uninstall needs the sandbox gone; destroy would also log out of a tailnet
+# this one never joined.
+in_vm incus delete --force test-sandbox
+echo y | in_vm bash "$share/host/uninstall.sh"
 echo "PASS $image"

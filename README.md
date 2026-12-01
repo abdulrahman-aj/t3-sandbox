@@ -141,16 +141,16 @@ DHCP and DNS and Docker containers inside the sandbox. Tailnet traffic goes thro
 which the ACL doesn't see, so tailnet policy decides what it reaches there. On hosts set up before the ACL existed,
 the next `t3-sandbox up` moves the sandbox to the bridge, which changes its local IP address once.
 
-Three gaps remain. A host with a public address on one of its own interfaces is reachable there.
-Incus lets DNS from the bridge through ahead of the ACL, to port 53 on any of the host's addresses, so a DNS server
-the host runs is reachable. And the ACL relies on Incus's nftables firewall, which Incus picks unless the host has
-legacy iptables rules and no nftables ones (`incus info | grep firewall` shows which). With the iptables one, the
-host's Tailscale may accept the sandbox's traffic to tailnet addresses before the ACL rejects it.
+Three gaps remain. A host with a public address on one of its own interfaces is reachable there. Incus lets DNS
+and DHCP from the bridge through ahead of the ACL, to ports 53 and 67 on any of the host's addresses, so a DNS or
+DHCP server the host runs is reachable. And the ACL relies on Incus's nftables firewall, which Incus picks unless
+the host has legacy iptables rules and no nftables ones (`incus info | grep firewall` shows which). With the
+iptables one, the host's Tailscale may accept the sandbox's traffic to tailnet addresses before the ACL rejects it.
 
 Tailscale on the sandbox finds its peers through the internet. Your laptop, when it's on the same LAN as the host,
 can't connect to the sandbox through a LAN address, so it connects directly only if your router supports hairpin
 NAT. Otherwise the connection goes through a relay: a Tailscale peer relay if your tailnet has one the sandbox can
-reach, or else DERP, which adds latency. Away from that LAN, NAT traversal makes direct connections as usual.
+reach, or else DERP, which adds latency. Away from that LAN, the ACL doesn't change how Tailscale connects.
 `tailscale ping <sandbox name>` on the laptop shows which path it takes.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions

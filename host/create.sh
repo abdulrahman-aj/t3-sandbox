@@ -41,11 +41,11 @@ incus profile edit t3-sandbox <"$repo/host/profile.yaml"
 if ! incus info "$name" >/dev/null 2>&1; then
   incus launch "$image" "$name" --profile default --profile t3-sandbox
 fi
-# A NIC set on the sandbox itself overrides the profile's, and would keep it
-# on another network, outside the ACL. Not rewritten, as someone set it.
+# A NIC set on the sandbox itself overrides the profile's, and with it the
+# bridge, ACL and port isolation. Not rewritten, as someone set it.
 devices=$(incus config device show "$name")
-if [[ $'\n'$devices == *$'\neth0:'* && $(incus config device get "$name" eth0 network) != t3-sandbox ]]; then
-  echo "$name has its own eth0 device, which keeps it off the t3-sandbox network and its ACL." >&2
+if [[ $'\n'$devices == *$'\neth0:'* ]]; then
+  echo "$name has its own eth0 device, which overrides the profile's network isolation." >&2
   echo "Remove it (incus config device remove $name eth0), then run up again." >&2
   exit 1
 fi
