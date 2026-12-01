@@ -23,7 +23,7 @@ running() { [[ $(incus list --format csv --columns ns | awk -F, -v n="$name" '$1
 # wait for an agent's open pipe.
 create() { incus storage create "$@" </dev/null; }
 
-if exists default && capped && ! exists "$tmp"; then
+if exists default && capped && ! exists "$tmp" && incus profile device get default root pool >/dev/null 2>&1; then
   echo "$name's storage is already capped at $(incus storage get default size)"
   exit 0
 fi
