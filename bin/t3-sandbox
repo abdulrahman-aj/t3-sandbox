@@ -19,6 +19,7 @@ image=${T3_SANDBOX_IMAGE:-images:ubuntu/26.04}
 # lives in a sparse file that grows as used, up to this size.
 pool_size=${T3_SANDBOX_POOL_SIZE:-100GiB}
 
+# completions/ read commands, and descriptions from column 19, out of this.
 usage() {
   cat <<USAGE
 Usage: t3-sandbox COMMAND [ARG]

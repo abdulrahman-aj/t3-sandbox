@@ -21,7 +21,7 @@ incus launch "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c securi
 [[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"' EXIT
 
 timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
-incus file push --recursive --create-dirs "$repo/Makefile" "$repo/bin" "$repo/host" "$repo/sandbox" "$repo/nix" \
+incus file push --recursive --create-dirs "$repo/Makefile" "$repo/bin" "$repo/completions" "$repo/host" "$repo/sandbox" "$repo/nix" \
   "$repo/test" "$repo/out/packages" "$vm/root/t3-sandbox/"
 share=/usr/share/t3-sandbox
 
