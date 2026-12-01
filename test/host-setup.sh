@@ -80,5 +80,5 @@ in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop
 in_vm incus file push /root/t3-sandbox/test/desktop-agent.sh test-sandbox/tmp/desktop-agent.sh
 in_vm incus exec test-sandbox -- su - agent -c 'bash /tmp/desktop-agent.sh'
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop stop
-in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session"'
+in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session|xfconfd"'
 echo "PASS $image"

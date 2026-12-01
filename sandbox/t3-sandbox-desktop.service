@@ -7,11 +7,19 @@ Description=t3-sandbox desktop (XFCE on display :1, noVNC on the tailnet)
 Type=notify
 # The session script reports ready from a child process.
 NotifyAccess=all
+# Holds the VNC password; private, and deleted when the desktop stops.
+RuntimeDirectory=t3-sandbox-desktop
+RuntimeDirectoryMode=0700
 ExecStart=/usr/local/share/t3-sandbox/desktop-session.sh
 # On the tailnet at /desktop beside T3's "/", so it uses T3's HTTPS port
 # and address. Here rather than in t3-sandbox-desktop, so the path goes away
 # however the desktop stops, logging out of XFCE included. "-": a sandbox
-# not on Tailscale (as in the tests) still gets the desktop locally; the
+# not on Tailscale (as in the tests) still gets the desktop locally, and
+# t3-sandbox-desktop checks that the path exists before printing it. The
 # timeout because serve can wait for HTTPS to be turned on in the tailnet.
 ExecStartPost=-timeout 10 tailscale serve --bg --https=443 --set-path=/desktop http://127.0.0.1:6080
 ExecStopPost=-timeout 10 tailscale serve --https=443 --set-path=/desktop off
+# XFCE apps that agents start from their own shells reach the agent's shared
+# session bus, which then starts xfconfd for them; it would outlive the
+# desktop. Nothing else in the sandbox uses it.
+ExecStopPost=-pkill -u agent -x xfconfd
