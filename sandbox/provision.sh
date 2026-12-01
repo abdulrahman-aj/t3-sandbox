@@ -90,3 +90,12 @@ fi
 install -m 0644 "$dir/t3-sandbox-update.service" "$dir/t3-sandbox-update.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now t3-sandbox-update.timer
+
+# The on-demand desktop (desktop.sh): a user unit for the agent user, started
+# only by the command, so it costs nothing until used.
+install -m 0644 "$dir/t3-sandbox-desktop.service" /etc/systemd/user/
+chmod 0755 "$dir/desktop.sh" "$dir/desktop-session.sh"
+ln -sfn "$dir/desktop.sh" /usr/local/bin/t3-sandbox-desktop
+
+# Notes for the agents, starting with how to use the desktop.
+install -D -m 0644 "$dir/AGENTS.md" /etc/t3-sandbox/AGENTS.md

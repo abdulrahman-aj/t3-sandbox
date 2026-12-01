@@ -94,13 +94,27 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | --- | --- | --- |
 | `T3_SANDBOX_NAME` | `<host>-sandbox` | The sandbox's name, which is also its tailnet device and HTTPS address (`https://<name>.<tailnet>.ts.net`) |
 | `T3_SANDBOX_AGENT_CONFIG` | unset | A GitHub repo (`owner/name`, may be private; other hosts aren't supported) cloned into the sandbox, whose `make install` deploys your agent instructions and skills |
-| `T3_SANDBOX_POOL_SIZE` | `100GiB` | Storage limit on hosts without a btrfs `/var/lib`; read by the first `up` |
+| `T3_SANDBOX_POOL_SIZE` | `100GiB` | The most host disk the sandbox and its snapshots can take; read by the first `up` and by `migrate-storage` |
 | `T3_SANDBOX_IMAGE` | `images:ubuntu/26.04` | The sandbox's image |
+| `T3_SANDBOX_VMS` | unset | `1` lets agents run VMs in the sandbox (see [VMs in the sandbox](#vms-in-the-sandbox)) |
 
-The sandbox's disk is btrfs either way, for snapshots that cost only what changed after them. If the host's
-`/var/lib` is on btrfs, the sandbox shares that filesystem with no fixed size. Otherwise it lives in a file that
-grows as used, up to `T3_SANDBOX_POOL_SIZE`. On NixOS the module's `poolSize` decides instead: a 100 GiB file by
-default, or `null` for a btrfs `/var/lib`.
+The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
+`/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on
+any host filesystem. An agent that fills it gets "no space left" errors inside the sandbox, and the host keeps the
+rest of its disk. Space the sandbox frees goes back to the host unless a snapshot still holds it. Snapshots of the
+host's own filesystem are outside this limit: one that includes `/var/lib/incus` keeps old copies of the file. To
+raise the limit later, run `incus storage set default size=200GiB`; it can't shrink. On NixOS the module's
+`poolSize` decides instead: a 100 GiB file by default, or `null` to put the storage straight on a btrfs `/var/lib`
+with no limit.
+
+### Capping an older sandbox
+
+On a btrfs `/var/lib`, version 0.1.2 and older put the storage straight on the host's filesystem with no limit.
+`t3-sandbox migrate-storage` moves the sandbox and its snapshots into a `T3_SANDBOX_POOL_SIZE` file. The sandbox
+is stopped while its data is copied out to a temporary pool and back, since Incus can't rename the pool. The
+command refuses to start if the host has less free space than the limit. If the sandbox turns out to take more
+than 80% of the limit, it moves it back unchanged and says so. Re-running it after a failure picks up where it
+stopped.
 
 ## Day to day
 
@@ -109,6 +123,8 @@ default, or `null` for a btrfs `/var/lib`.
 | `t3-sandbox shell` | Shell as the `agent` user |
 | `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox updated in the last two days and every agent is signed in, with a fix for each failure |
 | `t3-sandbox pair` | Print a fresh pairing code |
+| `t3-sandbox desktop` | Start the sandbox's desktop and print its address (see [Desktop](#desktop)) |
+| `t3-sandbox desktop stop` | Stop the desktop |
 | `t3-sandbox update` | Update now instead of waiting for tonight, then run `doctor`. Take a snapshot first for a fresh rollback point |
 | `t3-sandbox snapshot [name]` | Snapshot before something risky |
 | `t3-sandbox restore` | List snapshots, including the daily ones |
@@ -124,7 +140,10 @@ thanks to Docker's live-restore, which provisioning turns on unless `/etc/docker
 `t3-sandbox doctor` reports a sandbox that hasn't updated in two days.
 
 While the sandbox is running, Incus takes a snapshot every day at 3:00, an hour before the update. Every snapshot,
-including the ones you take, is deleted after two weeks. On btrfs, snapshots are copy-on-write and cheap.
+including the ones you take, is deleted after two weeks. Snapshots are copy-on-write: each holds only what changed
+since, and that counts toward the storage limit. A full sandbox can't be snapshotted, because Incus writes each
+snapshot's config into the sandbox's disk. If it runs out of space, `t3-sandbox restore` lists the snapshots and
+`incus snapshot delete <sandbox> <snapshot>` frees what one holds.
 
 ## What's inside
 
@@ -132,7 +151,7 @@ Ubuntu 26.04 rather than NixOS, because agents with root expect `apt install` an
 installed too, so project flakes work. Also: Docker with Compose, `gh`, Tailscale, mise with node, uv, yq and the
 agent CLIs (claude, codex, agy, opencode), and the command-line tools agents reach for, such as `file`, gawk,
 sqlite3, strace, poppler-utils and Git LFS (the list is in `sandbox/provision.sh`). T3's headless browser covers
-browser tasks.
+browser tasks, and the desktop covers other GUI apps.
 
 Agents' `sudo apt install` never stops at a debconf question, Nix lets the agent use the binary caches that flakes
 declare once it accepts the flake's config, and mise trusts project configs under the agent's home. Every way in
@@ -141,6 +160,44 @@ keeps Ubuntu's own.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions
 are in [TODO.md](TODO.md).
+
+### VMs in the sandbox
+
+Off by default. With `T3_SANDBOX_VMS=1`, `t3-sandbox up` passes the host's `/dev/kvm`, `/dev/vsock` and
+`/dev/vhost-vsock` into the sandbox, so agents can run QEMU with KVM or Incus VMs, such as this repo's host tests.
+QEMU needs only `/dev/kvm`. Incus also needs the two vsock devices to talk to its agent in each VM. Unset it and
+run `up` again to remove them. Incus adds and removes devices in a running sandbox, so neither direction restarts
+it. VMs that are already running keep their devices until they stop. Incus in the sandbox looks for KVM only when
+it starts, so if it was already running, restart it there with `sudo systemctl restart incus`.
+
+The host needs hardware virtualization turned on, so that `/dev/kvm` exists; `up` stops with a message if it
+doesn't. The KVM code in the host's kernel then becomes reachable from the sandbox. KVM escapes are rare, and the
+sandbox already shares the host's kernel, so this adds to the kernel code an agent can reach without changing the
+kind of risk.
+
+Incus in the sandbox needs two changes to its defaults. Create its bridge with
+`incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false`, because an unprivileged container can't
+add one of its firewall rules. On a host with AppArmor, such as Ubuntu, also run
+`incus profile set default raw.apparmor=signal,`. There, each VM's AppArmor profile stacks with the container's,
+and the stacked profile blocks the signals QEMU sends its own threads.
+
+## Desktop
+
+An XFCE desktop that you and the agents share, for apps that need a screen. It runs only while started. Run
+`t3-sandbox desktop` and open the address it prints on any of your tailnet devices to watch the desktop and take
+over mouse and keyboard. Agents start it themselves with `t3-sandbox-desktop` inside the sandbox, so they can
+also hand you the address. They take screenshots with `scrot` and click and type with `xdotool`, as
+[sandbox/AGENTS.md](sandbox/AGENTS.md) tells them. `t3-sandbox desktop stop` ends the session, as does logging out
+of XFCE.
+
+The first start installs its packages, which takes a minute or two: a 130 MB download that takes 530 MB of disk.
+While running it uses about 150 MB of memory; stopped, it uses none. The display is a fixed 1280x800, so the
+agents' screen coordinates don't change when you resize your window; your browser scales it to fit.
+
+The address is under `https://<name>.<tailnet>.ts.net/desktop/`, served beside T3 on the same HTTPS port, so it's on
+the tailnet only. It carries a VNC password in the part after `#`, which browsers don't send to the server. The
+password is new on every start, so an address you shared stops working once the desktop restarts. It guards against
+other people on your tailnet, since anyone in the desktop has the agent's root.
 
 ## Working on this repo
 

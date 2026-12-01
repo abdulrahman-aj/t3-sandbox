@@ -2,6 +2,9 @@
 # Create the sandbox container if missing, then (re)run provisioning.
 # Re-running updates the profile and provisioning on an existing sandbox.
 set -euo pipefail
+# Nothing here reads input, but incus profile create and launch read YAML
+# config from a non-terminal stdin, so an agent's open pipe would stall them.
+exec </dev/null
 
 name=${1:?usage: create.sh NAME IMAGE}
 image=${2:?usage: create.sh NAME IMAGE}
