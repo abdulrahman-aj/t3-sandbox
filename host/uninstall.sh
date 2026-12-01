@@ -16,7 +16,8 @@ pools=$(incus storage list --format csv --columns n)
 volumes=$(incus storage volume list default --all-projects --format csv --columns t)
 images=$(incus image list --all-projects --format csv --columns f)
 networks=$(incus network list --format csv --columns nm)
-acls=$(incus network acl list --format csv --columns n)
+# Names only; Incus 6.0's acl list has no --columns. awk reads all input, so no SIGPIPE.
+acls=$(incus network acl list --format csv | awk -F, '{ print $1 }')
 # create.sh's bridge and ACL carry this mark; same-named ones without it aren't ours.
 ours() { [[ $(incus "$@" get t3-sandbox user.t3-sandbox 2>/dev/null) == true ]]; }
 
