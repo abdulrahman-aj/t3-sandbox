@@ -81,8 +81,9 @@ picks up the `incus-admin` group.
 
 ### Settings
 
-Read by every command from `~/.config/t3-sandbox/config`, one `NAME=value` per line, so they apply whichever
-shell you use. An environment variable of the same name overrides the file.
+Read by every command from `~/.config/t3-sandbox/config`, one `NAME=value` per line (`#` starts a comment
+line), so they apply whichever shell you use. An environment variable of the same name overrides the file, even
+when empty: `T3_SANDBOX_AGENT_CONFIG= t3-sandbox up` skips the agent config once.
 
 ```sh
 T3_SANDBOX_AGENT_CONFIG=you/agent-config
