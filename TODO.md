@@ -16,6 +16,12 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   watched through noVNC over Tailscale.
 - [ ] **Availability.** The sandbox is down while the host is off or booted into another OS. A hosted VM fixes that for
   a monthly fee.
+- [ ] **macOS hosts.** Incus is Linux-only. Colima's `--runtime incus` runs it in a small VM that the macOS `incus`
+  client drives, so a Mac path changes only `host/setup.sh`, `host/uninstall.sh` and the `incus-admin` group logic
+  in `bin/t3-sandbox`, plus a Homebrew tap; the scripts must also run on macOS's bash 3.2 and BSD tools, or the tap
+  depends on GNU ones. Deferred: no one needs it yet, and only a real Mac can test it, since GitHub's Apple Silicon
+  runners can't nest VMs. Unknowns: Colima's storage driver (copy-on-write snapshots?) and Tailscale in the nested
+  container.
 - [ ] **Disk limit.** On a host whose `/var/lib` is on btrfs, the sandbox's pool shares that filesystem with no cap,
   so an agent filling it would break the host too, and snapshots keep deleted data for two weeks. Revisit with
   a bigger NVMe; the fixed-size pool file that non-btrfs hosts get is the fix.
