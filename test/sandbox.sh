@@ -22,6 +22,7 @@ results=$(
   incus exec --user "$uid" "$name" -- bash -ic "$check exec-interactive" 2>/dev/null
   incus exec "$name" -- su - agent -c "systemd-run --user --wait --pipe --quiet bash -c '$check user-service'"
 )
-results=$(tr -d '\r' <<<"$results" | grep '^PATH-' || true)
-echo "$results"
-[[ $(grep -c '^PATH-OK ' <<<"$results") == 6 ]]
+# -o: the terminal's output runs into the lines around it.
+checked=$(grep -ao 'PATH-[A-Z]* [^\r]*' <<<"$results" || true)
+echo "$checked"
+[[ $(grep -c '^PATH-OK ' <<<"$checked") == 6 ]] || { cat -v <<<"$results"; exit 1; }

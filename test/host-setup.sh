@@ -69,7 +69,7 @@ in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok'
-in_vm bash /root/t3-sandbox/test/diag.sh test-sandbox || true
+# The agent toolbox and its config, and the agent's PATH from every way in.
 in_vm bash /root/t3-sandbox/test/sandbox.sh test-sandbox
 in_vm t3-sandbox version
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
