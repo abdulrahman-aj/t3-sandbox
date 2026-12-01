@@ -69,6 +69,19 @@ in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok'
+# T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
+# -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
+# (here just its firmware) as the agent user.
+in_vm bash "$share/host/vms.sh" test-sandbox 1
+in_vm bash "$share/host/vms.sh" test-sandbox 1
+in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
+in_vm incus exec test-sandbox -- su - agent -c \
+  '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'
+# shellcheck disable=SC2016 # expanded in the sandbox
+in_vm incus exec test-sandbox -- su - agent -c 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+in_vm bash "$share/host/vms.sh" test-sandbox ''
+in_vm bash "$share/host/vms.sh" test-sandbox ''
+in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 in_vm t3-sandbox version
 # An agent's shell has a pipe on stdin that never closes; snapshot must not
 # wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.

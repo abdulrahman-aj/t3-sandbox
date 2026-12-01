@@ -40,6 +40,16 @@ check "T3 answers at $url" "${fix}t3-sandbox up" curl -fsS -o /dev/null --max-ti
 # Two days, so one missed night (host off) doesn't fail it.
 check "Updated in the last two days" "${fix}t3-sandbox update" \
   incus exec "$name" -- sh -c 'find /var/lib/t3-sandbox-updated -mmin -2880 2>/dev/null | grep -q .'
+# Opening each device read-write is what QEMU and Incus do first, and fails if
+# the node is missing or the container's device rules deny it.
+if [[ ${T3_SANDBOX_VMS:-} == 1 ]]; then
+  # shellcheck disable=SC2016 # expanded in the sandbox
+  check "VMs are on: KVM and vsock work in the sandbox" "${fix}T3_SANDBOX_VMS=1 t3-sandbox up" \
+    as_agent 'for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+else
+  check "VMs are off: no KVM in the sandbox" "${fix}T3_SANDBOX_VMS= t3-sandbox up" \
+    incus exec "$name" -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
+fi
 check "GitHub is signed in" "${fix}t3-sandbox up" as_agent 'gh auth status'
 check "Claude is signed in" "${fix}t3-sandbox up" as_agent 'claude auth status'
 check "Codex is signed in" "${fix}t3-sandbox up" as_agent 'codex login status'
