@@ -75,7 +75,9 @@ in_vm incus exec test-sandbox -- su - agent -c \
 # only mean nothing listens there. The host listens through Incus's API.
 in_vm incus exec test-sandbox -- curl -fsS -o /dev/null https://github.com
 in_vm incus config set core.https_address :8443
-in_vm incus launch images:ubuntu/26.04 probe
+# Nesting, as the sandbox has: without it, AppArmor on an Ubuntu 26.04 host
+# stops this image's systemd from booting, so the probe gets no address.
+in_vm incus launch images:ubuntu/26.04 probe -c security.nesting=true
 in_vm timeout 120 sh -c 'until incus exec probe -- getent hosts github.com >/dev/null 2>&1; do sleep 2; done'
 bridge=$(in_vm incus network get t3-sandbox ipv4.address)
 # shellcheck disable=SC2016 # expanded by awk
