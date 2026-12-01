@@ -1,0 +1,15 @@
+#compdef t3-sandbox
+# zsh completion for t3-sandbox. Commands and descriptions come from
+# `t3-sandbox help`, so they follow the commands it lists.
+local -a cmds snaps
+if (( CURRENT == 2 )); then
+  # Descriptions start at column 19 of the help.
+  cmds=(${(f)"$(t3-sandbox help 2>/dev/null | awk '/^  [a-z]/ { print $1 ":" substr($0, 19) }')"})
+  _describe command cmds
+elif (( CURRENT == 3 )) && [[ $words[2] == restore ]]; then
+  # Same default sandbox name as bin/t3-sandbox. The awk undoes CSV quoting,
+  # for names with commas.
+  snaps=(${(f)"$(incus snapshot list ${T3_SANDBOX_NAME:-${$(uname -n)%%.*}-sandbox} -f csv -c n 2>/dev/null |
+    awk '{ if (sub(/^"/, "")) { sub(/"$/, ""); gsub(/""/, "\"") } print }')"})
+  compadd -a snaps
+fi

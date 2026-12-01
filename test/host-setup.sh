@@ -25,7 +25,7 @@ timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com'
 # keyring that pacman checks packages with, and a half-built one fails them
 # as "unknown trust". Degraded counts as booted.
 in_vm timeout 300 systemctl is-system-running --wait || true
-incus file push --recursive --create-dirs "$repo/Makefile" "$repo/bin" "$repo/host" "$repo/sandbox" "$repo/nix" \
+incus file push --recursive --create-dirs "$repo/Makefile" "$repo/bin" "$repo/completions" "$repo/host" "$repo/sandbox" "$repo/nix" \
   "$repo/test" "$repo/out/packages" "$vm/root/t3-sandbox/"
 share=/usr/share/t3-sandbox
 

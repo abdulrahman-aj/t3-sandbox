@@ -53,6 +53,10 @@ The module turns on nftables, which Incus on NixOS requires.
 **From a checkout:** `make install` puts `t3-sandbox` in `~/.local/bin`. It needs Incus's dependencies, which
 `t3-sandbox up` installs, plus `gh`, `git` and `curl`.
 
+Each install includes tab completion for bash, fish and zsh. Bash needs the `bash-completion` package, which
+Arch leaves optional. After `make install`, zsh needs `fpath+=(~/.local/share/zsh/site-functions)` before
+`compinit`.
+
 ## Set up
 
 Needs Tailscale, `gh` logged in and a Git identity on the host. The tailnet needs MagicDNS and HTTPS certificates
