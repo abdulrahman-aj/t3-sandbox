@@ -113,6 +113,8 @@ in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok' ||
   { in_vm incus exec test-sandbox -- systemctl status docker containerd --no-pager -n 30; exit 1; }
+# The agent toolbox and its config, and the agent's PATH from every way in.
+in_vm bash /root/t3-sandbox/test/sandbox.sh test-sandbox
 # T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.

@@ -24,6 +24,9 @@ state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { p
 dest=/usr/local/share/t3-sandbox
 incus exec "$name" -- mkdir -p "$dest"
 incus file push "$repo"/sandbox/* "$name$dest/"
+# `incus exec` runs no profile script, so bash reads the agent's PATH from
+# BASH_ENV (`incus exec --user`, `su agent -c`). See sandbox/path.sh.
+incus config set "$name" environment.BASH_ENV "$dest/path.sh"
 # The host's timezone, so the nightly update runs at night for you. Links
 # rather than timedatectl, which needs D-Bus: minimal hosts lack it, and a
 # just-launched sandbox hasn't started it yet. systemd notices the change.

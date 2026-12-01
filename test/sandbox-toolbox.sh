@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Run by test/sandbox.sh as the agent user in a login shell: each toolbox
+# command works (sandbox/provision*.sh) and the agent-facing config behaves.
+# Lists every check that fails, with its output.
+set -uo pipefail
+
+failed=()
+check() {
+  local name=$1 out
+  shift
+  if ! out=$("$@" 2>&1 </dev/null); then
+    failed+=("$name")
+    printf '%s failed:\n%s\n' "$name" "$out" >&2
+  fi
+}
+# Under HOME, where mise trusts project configs.
+tmp=$(mktemp -d ~/toolbox-test.XXXXXX)
+cd "$tmp" || exit 1
+
+check file file --version
+check awk-is-gawk test "$(awk 'BEGIN { print gensub(/a/, "b", "g", "aa") }' 2>&1)" = bb
+check zstd sh -c 'echo hi | zstd | zstd -d'
+check lsof lsof -p $$
+check rsync rsync --version
+check zip sh -c 'echo hi >f && zip -q z.zip f && unzip -l z.zip'
+check sqlite3 sqlite3 :memory: 'select 1'
+check strace strace -o /dev/null true
+check psmisc pstree -p $$
+check bubblewrap bwrap --version
+check wget wget --version
+check gnupg gpg --version
+check poppler-utils pdftoppm -v
+check docker-compose docker compose version
+check git-lfs git lfs version
+check less less --version
+check netcat-openbsd sh -c 'nc -h 2>&1 | grep OpenBSD'
+check iproute2 ip -brief address
+check iputils-ping ping -V
+check procps ps -p $$
+check openssh-client ssh -V
+check patch patch --version
+check xxd sh -c 'echo hi | xxd'
+check tzdata test -e /usr/share/zoneinfo/America/New_York
+check openssl openssl version
+check uv uv --version
+check yq sh -c 'yq --version | grep mikefarah'
+
+# sudo drops DEBIAN_FRONTEND, so only debconf's own setting keeps a
+# package's question from waiting. A question the way a maintainer script
+# asks it (dpkg-reconfigure would ignore the setting), in a terminal, where
+# debconf would show a dialog, with input that stays open, so a dialog waits
+# until the timeout.
+printf '%s\n' '#!/bin/sh' '. /usr/share/debconf/confmodule' 'db_fset tzdata/Areas seen false' \
+  'db_input critical tzdata/Areas || true' 'db_go' >ask
+chmod +x ask
+ask() {
+  TERM=xterm timeout 120 script -qec "sudo $PWD/ask" /dev/null < <(sleep 150 2>/dev/null)
+}
+check debconf-noninteractive ask
+check nix-trusted-users sh -c 'nix config show trusted-users | grep -w agent'
+check nix-daemon-trusts-agent sh -c "nix store info --json | jq -e '.trusted == true or .trusted == 1'"
+mkdir trust && printf '[env]\nTOOLBOX_TRUST_PROBE = "1"\n' >trust/mise.toml
+check mise-trusts-home sh -c 'cd trust && mise env | grep TOOLBOX_TRUST_PROBE'
+# System-wide LFS: a new repo stores tracked files in LFS with no per-user
+# setup. Then provisioning's install must succeed when it runs again.
+lfs() (
+  git init -q lfs && cd lfs && git lfs track '*.bin' && head -c 1000 /dev/urandom >a.bin &&
+    git add . && git -c user.name=t -c user.email=t@t.invalid commit -qm t && git lfs ls-files | grep a.bin
+)
+check git-lfs-system lfs
+check git-lfs-reinstall sudo git lfs install --system
+
+cd ~ && rm -rf "$tmp"
+if ((${#failed[@]})); then
+  echo "toolbox checks failed: ${failed[*]}" >&2
+  exit 1
+fi
+echo toolbox-ok
