@@ -18,11 +18,17 @@ packages=(tigervnc-standalone-server tigervnc-tools novnc websockify dbus-x11 xf
 # The tailnet address is https://$dns/desktop/, beside T3's "/" on the same
 # port, so it's reachable wherever T3 is. Empty when Tailscale isn't
 # connected (as in the tests), which leaves the desktop local only.
-dns=$(tailscale status --json 2>/dev/null | jq -r 'select(.BackendState == "Running") | .Self.DNSName' || true)
+# Timeouts throughout, so a stuck tailscaled can't hang the desktop's start
+# or stop.
+dns=$(timeout 10 tailscale status --json 2>/dev/null |
+  jq -r 'select(.BackendState == "Running") | .Self.DNSName // empty' 2>/dev/null || true)
 dns=${dns%.}
+# The desktop's backend if Serve has the path, empty if not; fails when it
+# can't tell.
 handler() {
-  tailscale serve status --json 2>/dev/null |
-    jq -r --arg web "$dns:443" '.Web[$web].Handlers["/desktop"].Proxy // empty' 2>/dev/null || true
+  local json
+  json=$(timeout 10 tailscale serve status --json 2>/dev/null) || return 1
+  jq -r --arg web "$dns:443" '.Web[$web].Handlers["/desktop"].Proxy // empty' <<<"$json" 2>/dev/null
 }
 # Serve refuses a write while another client changes its config, so tried
 # a few times.
@@ -38,20 +44,29 @@ serve() {
 # and again from start and stop, which repairs a path the unit failed to
 # change.
 publish() {
-  [[ -z $dns || $(handler) == "$backend" ]] || serve --bg --https=443 --set-path=/desktop "$backend"
+  local h
+  [[ -n $dns ]] || return 0
+  h=$(handler) || h=
+  [[ $h == "$backend" ]] || serve --bg --https=443 --set-path=/desktop "$backend"
 }
+# Removes the path unless Serve says it's gone, so a status that fails
+# can't pass for a removed path.
 unpublish() {
-  [[ -z $dns || -z $(handler) ]] || serve --https=443 --set-path=/desktop off
+  local h
+  [[ -n $dns ]] || return 0
+  if h=$(handler) && [[ -z $h ]]; then return 0; fi
+  serve --https=443 --set-path=/desktop off
 }
 
 # Prints the address with the password in the fragment, which browsers
 # don't send, so it stays out of logs; noVNC reads it from there.
 url() {
-  local query
+  local query h
+  h=$(handler) || h=
   query="vnc.html#autoconnect=1&resize=scale&password=$(cat "$state/password")"
   if [[ -z $dns ]]; then
     echo "Tailscale isn't connected; inside the sandbox only: $backend/$query"
-  elif [[ $(handler) == "$backend" ]]; then
+  elif [[ $h == "$backend" ]]; then
     echo "https://$dns/desktop/$query"
   else
     echo "Tailscale Serve didn't publish it (run this again to retry); inside the sandbox only: $backend/$query"
