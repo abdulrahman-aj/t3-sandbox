@@ -2,19 +2,36 @@
 # Agent tooling inside the sandbox. Runs as the agent user; idempotent.
 set -euo pipefail
 
+dir=$(cd "$(dirname "$0")" && pwd)
+
 if [[ ! -x ~/.local/bin/mise ]]; then
   curl -fsSL https://mise.run | sh
 fi
-# Shims rather than `mise activate`, so non-interactive shells (agent tool
-# calls, the T3 service) find the CLIs too. Same approach as dotfiles.
-# shellcheck disable=SC2016 # written literally for .profile to evaluate
-line='export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"'
-grep -qxF "$line" ~/.profile || echo "$line" >>~/.profile
-export PATH=~/.local/bin:~/.local/share/mise/shims:$PATH
+# Login shells (~/.profile) and interactive ones (~/.bashrc) take PATH from
+# path.sh. Last in each file, so it also drops the entries Ubuntu's
+# ~/.profile adds again. mise shims rather than `mise activate`, so
+# non-interactive shells (agent tool calls, the T3 service) find the CLIs
+# too. Same approach as dotfiles.
+# shellcheck disable=SC2016 # the line earlier versions wrote, literally
+old='export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"'
+if grep -qxF "$old" ~/.profile; then
+  grep -vxF "$old" ~/.profile >~/.profile.new
+  mv ~/.profile.new ~/.profile
+fi
+for rc in ~/.profile ~/.bashrc; do
+  grep -qxF ". $dir/path.sh" "$rc" || echo ". $dir/path.sh" >>"$rc"
+done
+# shellcheck disable=SC1091 # linted on its own
+. "$dir/path.sh"
 
-# The same harnesses as the dotfiles setup. Agents can add more with
-# `mise use -g`.
-mise use -g node@lts claude codex agy opencode
+# The same harnesses as the dotfiles setup, plus uv for Python projects and
+# yq for YAML. mise's yq is mikefarah's jq-like one, not Ubuntu's Python
+# wrapper of the same name. Agents can add more with `mise use -g`.
+mise use -g node@lts claude codex agy opencode uv yq
+
+# Trusts project configs (mise.toml) under the agent's home, so a cloned
+# repo's tools and env load without mise asking first. See TODO.md.
+mise settings set trusted_config_paths "$HOME"
 
 command -v t3 >/dev/null || npx -y t3@latest install
 
