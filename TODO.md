@@ -13,8 +13,6 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   against deliberate prompt injection. `T3_SANDBOX_VMS=1` adds the host's KVM code to what the sandbox can reach.
   `--vm` gives a real boundary at the cost of memory that grows to its cap and stays there; `T3_SANDBOX_VMS` would
   then need nested KVM on the host (the `nested` parameter of `kvm_intel` or `kvm_amd`).
-- [ ] **Desktop computer use.** v1 has T3's headless browser. Next: an on-demand XFCE desktop on a virtual display,
-  watched through noVNC over Tailscale.
 - [ ] **Availability.** The sandbox is down while the host is off or booted into another OS. A hosted VM fixes that for
   a monthly fee.
 - [ ] **macOS hosts.** Incus is Linux-only. Colima's `--runtime incus` runs it in a small VM that the macOS `incus`
