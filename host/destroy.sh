@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Delete the sandbox, its snapshots and its profile. Asks first.
+# Delete the sandbox, its snapshots and its profiles. Asks first.
 set -euo pipefail
 
 name=${1:?usage: destroy.sh NAME}
@@ -17,5 +17,6 @@ if [[ $state != RUNNING ]] || ! incus exec "$name" -- tailscale logout; then
   echo "warning: couldn't log $name out of Tailscale; remove it in the admin console" >&2
 fi
 incus delete --force "$name"
-# The profile is shared by name; keep it if another instance still uses it.
+# The profiles are shared by name; keep them if another instance still uses them.
 incus profile delete t3-sandbox 2>/dev/null || true
+incus profile delete t3-sandbox-limits 2>/dev/null || true

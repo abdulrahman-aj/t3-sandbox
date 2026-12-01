@@ -25,7 +25,7 @@ if [[ -n $config && -f $config ]]; then
     line=${line%$'\r'}
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
     key=${line%%=*} value=${line#*=}
-    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS)$ ]]; then
+    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS|MEMORY|CPUS|CPU_PRIORITY)$ ]]; then
       echo "t3-sandbox: ignored line $n of $config: not a known NAME=value setting" >&2
       continue
     fi
@@ -56,13 +56,17 @@ Usage: t3-sandbox COMMAND [ARG]
   update          Update now instead of nightly, then run doctor
   snapshot [SNAP] Snapshot the sandbox
   restore [SNAP]  List snapshots, or roll back to one
+  limits [K=V...] Show or change memory, CPU and priority limits, live
   destroy         Delete the sandbox and its snapshots (asks first)
   uninstall       Destroy the sandbox, then remove Incus from this host
   version         Print the version
 
 Settings, in the environment or ~/.config/t3-sandbox/config (see the README):
 T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE, T3_SANDBOX_IMAGE,
-T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_VMS (1 lets agents run VMs).
+T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_VMS (1 lets agents run VMs),
+T3_SANDBOX_MEMORY (16GiB), T3_SANDBOX_CPUS (all), T3_SANDBOX_CPU_PRIORITY (low).
+
+Limits: t3-sandbox limits [reset] [memory=SIZE] [cpus=N|all] [priority=low|normal]
 USAGE
 }
 
@@ -73,6 +77,8 @@ as_incus() {
   if [[ " $(id -nG) " == *" incus-admin "* ]]; then "$@"; else sudo -u "$USER" -g incus-admin "$@"; fi
 }
 pair=(incus exec "$name" -- su - agent -c 't3 pair --tailscale --ttl 15m')
+# Arguments, not the environment, which sudo resets in as_incus.
+settings=("${T3_SANDBOX_MEMORY:-}" "${T3_SANDBOX_CPUS:-}" "${T3_SANDBOX_CPU_PRIORITY:-}")
 
 cmd=${1:-help}
 shift || true
@@ -82,7 +88,7 @@ case $cmd in
     # needs no sudo and an interrupted setup runs again. Probed with the
     # group, which a NixOS rebuild grants before the shell has it.
     as_incus incus network show incusbr0 >/dev/null 2>&1 || sudo bash "$root/host/setup.sh" "$USER" "$pool_size"
-    as_incus bash "$root/host/create.sh" "$name" "$image"
+    as_incus bash "$root/host/create.sh" "$name" "$image" "${settings[@]}"
     as_incus bash "$root/host/vms.sh" "$name" "${T3_SANDBOX_VMS:-}"
     # An argument, not the environment, which sudo resets in as_incus.
     as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
@@ -97,6 +103,7 @@ case $cmd in
   # agent's open pipe would make it wait forever.
   snapshot) incus snapshot create "$name" "$@" </dev/null ;;
   restore) if (($#)); then incus snapshot restore "$name" "$1"; else incus snapshot list "$name"; fi ;;
+  limits) bash "$root/host/limits.sh" "$name" "${settings[@]}" "$@" ;;
   destroy) bash "$root/host/destroy.sh" "$name" ;;
   uninstall)
     bash "$root/host/destroy.sh" "$name"
