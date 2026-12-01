@@ -20,18 +20,18 @@ refuse() {
   echo "an Incus $1 named t3-sandbox exists that t3-sandbox didn't create; rename or delete it, then run up again" >&2
   exit 1
 }
-if ! incus network acl show t3-sandbox >/dev/null 2>&1; then
-  incus network acl create t3-sandbox <"$repo/host/acl.yaml"
-elif ours network acl; then
+# Both checks before creating either, so a refusal leaves nothing behind.
+acl_exists=$(incus network acl show t3-sandbox >/dev/null 2>&1 && echo yes || true)
+net_exists=$(incus network show t3-sandbox >/dev/null 2>&1 && echo yes || true)
+[[ -z $acl_exists ]] || ours network acl || refuse "network ACL"
+[[ -z $net_exists ]] || ours network || refuse network
+if [[ -n $acl_exists ]]; then
   incus network acl edit t3-sandbox <"$repo/host/acl.yaml"
 else
-  refuse "network ACL"
+  incus network acl create t3-sandbox <"$repo/host/acl.yaml"
 fi
-if ! incus network show t3-sandbox >/dev/null 2>&1; then
+[[ -n $net_exists ]] ||
   incus network create t3-sandbox ipv4.address=auto ipv4.nat=true ipv6.address=none user.t3-sandbox=true
-elif ! ours network; then
-  refuse network
-fi
 # Every run, so the bridge can't be left without its ACL.
 incus network set t3-sandbox security.acls=t3-sandbox security.acls.default.egress.action=allow \
   security.acls.default.ingress.action=allow
