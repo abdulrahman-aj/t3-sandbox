@@ -91,10 +91,12 @@ in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
 if [[ -n $btrfs ]]; then
   echo y | in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_POOL_SIZE=20GiB t3-sandbox migrate-storage
+  # The checks below need the restarted sandbox's services, Docker among them.
+  in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
 fi
 
 echo "== checks"
-in_vm sh -c 'findmnt -no FSTYPE --target /var/lib; incus storage show default | grep -E "^driver|source|size"'
+in_vm sh -c 'findmnt -no FSTYPE --target /var/lib/incus; incus storage show default | grep -E "^driver|source|size"'
 in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
@@ -105,20 +107,19 @@ in_vm t3-sandbox version
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null
 
 echo "== disk cap"
-# Fill the sandbox until its disk is full, keep that in a snapshot, delete it
-# and fill again. However much the snapshots keep, the host loses at most the
-# pool's 20 GiB.
+# Write 6 GiB and keep it only in a snapshot, then fill the sandbox until its
+# disk is full. The host loses at most the pool's 20 GiB, snapshots included.
+# (Incus can't snapshot a full sandbox: it fails to write backup.yaml.)
 host_free() { in_vm df -B1 --output=avail /var/lib/incus | tail -1; }
 before=$(host_free)
-for i in 1 2; do
-  # dd stops when the disk is full.
-  in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M 2>/dev/null; sync'
-  # Under 1 GiB left: the fill stopped at the limit, not for another reason.
-  left=$(in_vm incus exec test-sandbox -- df -B1 --output=avail / | tail -1)
-  ((left < 1 << 30)) || { echo "the fill stopped with $((left >> 20)) MiB left" >&2; exit 1; }
-  in_vm incus snapshot create test-sandbox "fill$i" </dev/null
-  in_vm incus exec test-sandbox -- rm /fill
-done
+in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M count=6144 2>/dev/null && sync'
+in_vm incus snapshot create test-sandbox fill </dev/null
+in_vm incus exec test-sandbox -- rm /fill
+# dd stops when the disk is full.
+in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M 2>/dev/null; sync'
+# Under 1 GiB left: the fill stopped at the limit, not for another reason.
+left=$(in_vm incus exec test-sandbox -- df -B1 --output=avail / | tail -1)
+((left < 1 << 30)) || { echo "the fill stopped with $((left >> 20)) MiB left" >&2; exit 1; }
 lost=$((before - $(host_free)))
 echo "the host lost $((lost >> 20)) MiB to a full sandbox and its snapshots"
 ((lost <= 20 << 30)) || { echo "more than the 20 GiB pool" >&2; exit 1; }

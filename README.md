@@ -136,8 +136,9 @@ thanks to Docker's live-restore, which provisioning turns on unless `/etc/docker
 
 While the sandbox is running, Incus takes a snapshot every day at 3:00, an hour before the update. Every snapshot,
 including the ones you take, is deleted after two weeks. Snapshots are copy-on-write: each holds only what changed
-since, and that counts toward the storage limit. If the sandbox runs out of space, `t3-sandbox restore` lists the
-snapshots and `incus snapshot delete <sandbox> <snapshot>` frees what one holds.
+since, and that counts toward the storage limit. A full sandbox can't be snapshotted, because Incus writes each
+snapshot's config into the sandbox's disk. If it runs out of space, `t3-sandbox restore` lists the snapshots and
+`incus snapshot delete <sandbox> <snapshot>` frees what one holds.
 
 ## What's inside
 
