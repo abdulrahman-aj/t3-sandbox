@@ -62,13 +62,13 @@ check nix-daemon-trusts-agent sh -c "nix store info --json | jq -e '.trusted == 
 mkdir trust && printf '[env]\nTOOLBOX_TRUST_PROBE = "1"\n' >trust/mise.toml
 check mise-trusts-home sh -c 'cd trust && mise env | grep TOOLBOX_TRUST_PROBE'
 # System-wide LFS: a new repo stores tracked files in LFS with no per-user
-# setup, also after provisioning's install runs again.
+# setup. Then provisioning's install must succeed when it runs again.
 lfs() (
-  sudo git lfs install --system &&
-    git init -q lfs && cd lfs && git lfs track '*.bin' && head -c 1000 /dev/urandom >a.bin &&
+  git init -q lfs && cd lfs && git lfs track '*.bin' && head -c 1000 /dev/urandom >a.bin &&
     git add . && git -c user.name=t -c user.email=t@t.invalid commit -qm t && git lfs ls-files | grep a.bin
 )
 check git-lfs-system lfs
+check git-lfs-reinstall sudo git lfs install --system
 
 cd ~ && rm -rf "$tmp"
 if ((${#failed[@]})); then

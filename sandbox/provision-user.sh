@@ -15,7 +15,7 @@ fi
 # shellcheck disable=SC2016 # the line earlier versions wrote, literally
 old='export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"'
 if grep -qxF "$old" ~/.profile; then
-  grep -vxF "$old" ~/.profile >~/.profile.new
+  { grep -vxF "$old" ~/.profile || true; } >~/.profile.new
   mv ~/.profile.new ~/.profile
 fi
 for rc in ~/.profile ~/.bashrc; do

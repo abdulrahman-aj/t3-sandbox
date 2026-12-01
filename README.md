@@ -134,9 +134,10 @@ agent CLIs (claude, codex, agy, opencode), and the command-line tools agents rea
 sqlite3, strace, poppler-utils and Git LFS (the list is in `sandbox/provision.sh`). T3's headless browser covers
 browser tasks.
 
-Agents' `sudo apt install` never stops at a debconf question, Nix uses the binary caches that flakes declare, and
-mise trusts project configs under the agent's home. Every way in (`t3-sandbox shell`, `incus exec`, SSH, T3 and its
-agents) gets the same PATH, defined in `sandbox/path.sh`; `sudo` keeps Ubuntu's own.
+Agents' `sudo apt install` never stops at a debconf question, Nix lets the agent use the binary caches that flakes
+declare once it accepts the flake's config, and mise trusts project configs under the agent's home. Every way in
+(`t3-sandbox shell`, `incus exec`, SSH, T3 and its agents) gets the same PATH, defined in `sandbox/path.sh`; `sudo`
+keeps Ubuntu's own.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions
 are in [TODO.md](TODO.md).

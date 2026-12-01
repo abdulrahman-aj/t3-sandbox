@@ -77,10 +77,10 @@ fi
 if [[ ! -e /nix/var/nix/profiles/default ]]; then
   curl -fsSL https://install.determinate.systems/nix | sh -s -- install --no-confirm
 fi
-# Lets Nix use the binary caches that flakes declare instead of building from
-# source. A trusted user can act as root through the Nix daemon, which the
-# agent can already do through sudo. nix.custom.conf is the file Determinate
-# Nix leaves to us.
+# Lets the agent use the binary caches that flakes declare (after accepting
+# the flake's config) instead of building from source. A trusted user can act
+# as root through the Nix daemon, which the agent can already do through sudo.
+# nix.custom.conf is the file Determinate Nix leaves to us.
 if ! grep -qxF "trusted-users = root $user" /etc/nix/nix.custom.conf 2>/dev/null; then
   echo "trusted-users = root $user" >>/etc/nix/nix.custom.conf
   systemctl restart nix-daemon.service
