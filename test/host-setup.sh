@@ -95,7 +95,9 @@ else
   in_vm bash "$share/host/setup.sh" root 20GiB
 fi
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
-in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
+# An agent's shell has a pipe on stdin that never closes; snapshot must not
+# wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.
+in_vm bash -c 'timeout 60 env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe < <(sleep 600 </dev/null 2>/dev/null)'
 if [[ $btrfs == btrfs-legacy ]]; then
   echo y | in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_POOL_SIZE=20GiB t3-sandbox migrate-storage
   # The checks below need the restarted sandbox's services, Docker among them.
@@ -111,6 +113,19 @@ in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok' ||
   { in_vm incus exec test-sandbox -- systemctl status docker containerd --no-pager -n 30; exit 1; }
+# T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
+# -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
+# (here just its firmware) as the agent user.
+in_vm bash "$share/host/vms.sh" test-sandbox 1
+in_vm bash "$share/host/vms.sh" test-sandbox 1
+in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
+in_vm incus exec test-sandbox -- su - agent -c \
+  '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'
+# shellcheck disable=SC2016 # expanded in the sandbox
+in_vm incus exec test-sandbox -- su - agent -c 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+in_vm bash "$share/host/vms.sh" test-sandbox ''
+in_vm bash "$share/host/vms.sh" test-sandbox ''
+in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 in_vm t3-sandbox version
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.

@@ -96,6 +96,7 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_AGENT_CONFIG` | unset | A GitHub repo (`owner/name`, may be private; other hosts aren't supported) cloned into the sandbox, whose `make install` deploys your agent instructions and skills |
 | `T3_SANDBOX_POOL_SIZE` | `100GiB` | The most host disk the sandbox and its snapshots can take; read by the first `up` and by `migrate-storage` |
 | `T3_SANDBOX_IMAGE` | `images:ubuntu/26.04` | The sandbox's image |
+| `T3_SANDBOX_VMS` | unset | `1` lets agents run VMs in the sandbox (see [VMs in the sandbox](#vms-in-the-sandbox)) |
 
 The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
 `/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on
@@ -150,6 +151,26 @@ opencode. T3's headless browser covers browser tasks.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions
 are in [TODO.md](TODO.md).
+
+### VMs in the sandbox
+
+Off by default. With `T3_SANDBOX_VMS=1`, `t3-sandbox up` passes the host's `/dev/kvm`, `/dev/vsock` and
+`/dev/vhost-vsock` into the sandbox, so agents can run QEMU with KVM or Incus VMs, such as this repo's host tests.
+QEMU needs only `/dev/kvm`. Incus also needs the two vsock devices to talk to its agent in each VM. Unset it and
+run `up` again to remove them. Incus adds and removes devices in a running sandbox, so neither direction restarts
+it. VMs that are already running keep their devices until they stop. Incus in the sandbox looks for KVM only when
+it starts, so if it was already running, restart it there with `sudo systemctl restart incus`.
+
+The host needs hardware virtualization turned on, so that `/dev/kvm` exists; `up` stops with a message if it
+doesn't. The KVM code in the host's kernel then becomes reachable from the sandbox. KVM escapes are rare, and the
+sandbox already shares the host's kernel, so this adds to the kernel code an agent can reach without changing the
+kind of risk.
+
+Incus in the sandbox needs two changes to its defaults. Create its bridge with
+`incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false`, because an unprivileged container can't
+add one of its firewall rules. On a host with AppArmor, such as Ubuntu, also run
+`incus profile set default raw.apparmor=signal,`. There, each VM's AppArmor profile stacks with the container's,
+and the stacked profile blocks the signals QEMU sends its own threads.
 
 ## Working on this repo
 
