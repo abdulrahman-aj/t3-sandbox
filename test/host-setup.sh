@@ -76,7 +76,8 @@ in_vm incus exec test-sandbox -- su - agent -c \
 in_vm incus exec test-sandbox -- curl -fsS -o /dev/null https://github.com
 in_vm incus config set core.https_address :8443
 in_vm incus launch images:ubuntu/26.04 probe
-in_vm timeout 120 sh -c 'until incus exec probe -- getent hosts github.com >/dev/null 2>&1; do sleep 2; done'
+in_vm timeout 120 sh -c 'until incus exec probe -- getent hosts github.com >/dev/null 2>&1; do sleep 2; done' || {
+  echo DIAG; in_vm sh -c 'incus version; incus list; incus network list; ip -4 addr; ip -4 route; incus network show incusbr0; incus network show t3-sandbox; incus exec probe -- ip -4 addr; incus exec probe -- ip -4 route; incus exec probe -- resolvectl status; incus exec probe -- getent hosts github.com; incus exec test-sandbox -- getent hosts github.com; nft list ruleset; ps aux | grep dnsmasq; journalctl -b --no-pager | grep -i -E "dnsmasq|incus" | tail -40'; exit 1; }
 bridge=$(in_vm incus network get t3-sandbox ipv4.address)
 # shellcheck disable=SC2016 # expanded by awk
 lan=$(in_vm ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
