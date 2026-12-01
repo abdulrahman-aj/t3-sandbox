@@ -149,9 +149,11 @@ doesn't. The KVM code in the host's kernel then becomes reachable from the sandb
 sandbox already shares the host's kernel, so this adds to the kernel code an agent can reach without changing the
 kind of risk.
 
-Incus in the sandbox can't set up its usual bridge firewall, because an unprivileged container can't add one of
-its nftables rules. Create the bridge without it:
-`incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false`.
+Incus in the sandbox needs two changes to its defaults. Create its bridge with
+`incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false`, because an unprivileged container can't
+add one of its firewall rules. On a host with AppArmor, such as Ubuntu, also run
+`incus profile set default raw.apparmor=signal,`. There, each VM's AppArmor profile stacks with the container's,
+and the stacked profile blocks the signals QEMU sends its own threads.
 
 ## Working on this repo
 

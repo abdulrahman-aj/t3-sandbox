@@ -13,11 +13,10 @@ vms=${2-}
 # start one without /dev/vhost-vsock. vhost-net is left out: without it QEMU
 # does networking in userspace, slower but working. security.nesting, which
 # Incus inside also needs, is already on for Docker (profile.yaml).
-devices=(kvm vsock vhost-vsock)
-present=$(incus config device list "$name")
-for dev in "${devices[@]}"; do
+for dev in kvm vsock vhost-vsock; do
+  # Not `incus config device list`, whose output became a table in Incus 7.
   has=
-  [[ $'\n'$present$'\n' == *$'\n'$dev$'\n'* ]] && has=1
+  incus config device get "$name" "$dev" source >/dev/null 2>&1 && has=1
   if [[ $vms == 1 && -z $has ]]; then
     # The host's Incus loads vhost_vsock (and with it /dev/vsock) at start
     # whenever /dev/kvm exists, so in practice only kvm is ever missing.
