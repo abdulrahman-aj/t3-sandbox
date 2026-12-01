@@ -56,7 +56,7 @@ jobs:
           - images:fedora/45/cloud
           - images:archlinux/cloud
           - images:nixos/26.11
-        # Two jobs on a btrfs /var/lib/incus, as Fedora and many Arch
+        # Two jobs on a btrfs /var/lib, as Fedora and many Arch
         # installs have: Fedora sets up from scratch, Arch moves the pool
         # 0.1.2 made with migrate-storage.
         include:

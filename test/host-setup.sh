@@ -6,9 +6,9 @@
 # Needs this host's Incus, about 8 GiB of free RAM and 35 GiB of disk.
 # Usage: test/host-setup.sh IMAGE [btrfs|btrfs-legacy], such as
 # images:debian/13. For Fedora, use images:fedora/45/cloud: the plain image
-# doesn't grow its root to the disk. btrfs puts /var/lib/incus on a btrfs disk
-# of its own (not on NixOS). btrfs-legacy also starts from the uncapped pool
-# that 0.1.2 and older made there, which migrate-storage then caps.
+# doesn't grow its root to the disk. btrfs puts /var/lib on a btrfs disk of
+# its own (not on NixOS). btrfs-legacy also starts from the uncapped pool that
+# 0.1.2 and older made there, which migrate-storage then caps.
 set -euo pipefail
 
 image=${1:?usage: host-setup.sh IMAGE [btrfs|btrfs-legacy]}
@@ -23,11 +23,12 @@ incus init "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c security
   -d root,size=30GiB
 # KEEP=1 leaves the VM (and its btrfs volume) for debugging; delete them with
 # `incus delete --force` and `incus storage volume delete`.
-[[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"; incus storage volume delete default "$vm" 2>/dev/null || true' EXIT
+[[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"' EXIT
 # Bigger than the 20 GiB pool plus the sandbox, so an uncapped pool on it
 # fails the fill test below.
 if [[ -n $btrfs ]]; then
   incus storage volume create default "$vm" --type=block size=40GiB
+  [[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"; incus storage volume delete default "$vm"' EXIT
   incus config device add "$vm" btrfs disk pool=default source="$vm"
 fi
 incus start "$vm"
@@ -40,6 +41,9 @@ in_vm timeout 300 systemctl is-system-running --wait || true
 incus file push --recursive --create-dirs "$repo/Makefile" "$repo/bin" "$repo/completions" "$repo/host" "$repo/sandbox" "$repo/nix" \
   "$repo/test" "$repo/out/packages" "$vm/root/t3-sandbox/"
 share=/usr/share/t3-sandbox
+# Free space on the filesystem that holds Incus's storage, taken before the
+# pool exists, for the fill test at the end.
+host_free() { in_vm df -B1 --output=avail /var/lib | tail -1; }
 
 if [[ $image == *nixos* ]]; then
   # The image's channel is configured but not downloaded, and named
@@ -47,6 +51,7 @@ if [[ $image == *nixos* ]]; then
   in_vm nix-channel --update
   in_vm nixos-rebuild switch -I nixpkgs=/nix/var/nix/profiles/per-user/root/channels/nixos \
     -I nixos-config=/root/t3-sandbox/test/nixos-host.nix
+  before=$(host_free)
   # Incus starts on its socket, and the preseed waits for it.
   in_vm systemctl start incus-preseed.service
   # shellcheck disable=SC2016 # expanded in the VM
@@ -63,21 +68,23 @@ else
     *) echo "no package for $image" >&2; exit 1 ;;
   esac
   if [[ -n $btrfs ]]; then
-    # After the install, which brings btrfs-progs; Incus may have started and
-    # filled its directory already. In fstab for the reboot below.
+    # After the install, which brings btrfs-progs, and with Incus stopped:
+    # some distros start it on install. Copied, then mounted by the reboot
+    # below, so no running service keeps files on the old /var/lib.
     # shellcheck disable=SC2016 # expanded in the VM
-    in_vm sh -c 'systemctl stop incus.service incus.socket; mkdir -p /var/lib/incus &&
+    in_vm sh -c 'systemctl stop incus.service incus.socket;
       dev=$(readlink -f /dev/disk/by-id/*incus_btrfs) && mkfs.btrfs -q "$dev" && mount "$dev" /mnt &&
-      cp -a /var/lib/incus/. /mnt/ && umount /mnt &&
-      echo "UUID=$(blkid -s UUID -o value "$dev") /var/lib/incus btrfs defaults 0 0" >>/etc/fstab && mount /var/lib/incus'
+      cp -a /var/lib/. /mnt/ && umount /mnt &&
+      echo "UUID=$(blkid -s UUID -o value "$dev") /var/lib btrfs defaults 0 0" >>/etc/fstab'
   fi
   # Installing can upgrade the kernel (Arch), which needs the reboot that
   # setup.sh asks for.
   # shellcheck disable=SC2016 # expanded in the VM
-  if ! in_vm sh -c '[ -d "/usr/lib/modules/$(uname -r)" ]'; then
+  if [[ -n $btrfs ]] || ! in_vm sh -c '[ -d "/usr/lib/modules/$(uname -r)" ]'; then
     incus restart "$vm"
     timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
   fi
+  before=$(host_free)
   if [[ $btrfs == btrfs-legacy ]]; then
     in_vm systemctl start incus.socket incus.service
     # What host/setup.sh made on a btrfs /var/lib until 0.1.2.
@@ -98,7 +105,7 @@ if [[ $btrfs == btrfs-legacy ]]; then
 fi
 
 echo "== checks"
-in_vm sh -c 'findmnt -no FSTYPE --target /var/lib/incus; incus storage show default | grep -E "^driver|source|size"'
+in_vm sh -c 'findmnt -no FSTYPE --target /var/lib; incus storage show default | grep -E "^driver|source|size"'
 in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
@@ -111,10 +118,10 @@ in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/nul
 
 echo "== disk cap"
 # Write 6 GiB and keep it only in a snapshot, then fill the sandbox until its
-# disk is full. The host loses at most the pool's 20 GiB, snapshots included.
-# (Incus can't snapshot a full sandbox: it fails to write backup.yaml.)
-host_free() { in_vm df -B1 --output=avail /var/lib/incus | tail -1; }
-before=$(host_free)
+# disk is full. Since before the pool existed, the host has lost at most the
+# pool's 20 GiB, snapshots included, plus 2 GiB for Incus's image store and
+# database. (Incus can't snapshot a full sandbox: it fails to write
+# backup.yaml.)
 in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M count=6144 2>/dev/null && sync'
 in_vm incus snapshot create test-sandbox fill </dev/null
 in_vm incus exec test-sandbox -- rm /fill
@@ -126,7 +133,7 @@ left=$(in_vm incus exec test-sandbox -- df -B1 --output=avail / | tail -1)
 after=$(host_free)
 lost=$((before - after))
 echo "the host lost $((lost >> 20)) MiB to a full sandbox and its snapshots"
-((lost <= 20 << 30)) || { echo "more than the 20 GiB pool" >&2; exit 1; }
+((lost <= 22 << 30)) || { echo "more than the 20 GiB pool" >&2; exit 1; }
 # Also when the sandbox filled the host before reaching 20 GiB.
 ((after >= 1 << 30)) || { echo "the host has $((after >> 20)) MiB left" >&2; exit 1; }
 echo "PASS $image${btrfs:+ ($btrfs)}"

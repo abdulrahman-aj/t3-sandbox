@@ -29,12 +29,16 @@ create() { incus storage create "$@" </dev/null; }
 [[ $size =~ ^[0-9]+([KMGTPE]iB|[kMGTPE]B)?$ ]] || die "POOL_SIZE must look like 40GiB, not $size"
 cap=$(numfmt --from=auto "${size%B}")
 
+# Only what t3-sandbox makes, so nothing else is moved or deleted. Checked on
+# every run: a move that fails between Incus deleting the source and renaming
+# the copy leaves the sandbox under another name, which this then reports.
+# Standalone assignments so a failed query aborts instead of reading as empty.
+projects=$(incus project list --format csv --columns n)
+[[ $projects == "default (current)" ]] || die "refusing: other Incus projects exist"
+instances=$(incus list --format csv --columns n)
+[[ -z $instances || $instances == "$name" ]] || die "refusing: instances other than $name exist: ${instances//$'\n'/ }"
+
 if exists default && ! capped; then
-  # Only what t3-sandbox puts there, so nothing else is moved or deleted.
-  # Standalone assignments so a failed query aborts instead of reading as
-  # empty.
-  projects=$(incus project list --format csv --columns n)
-  [[ $projects == "default (current)" ]] || die "refusing: other Incus projects exist"
   volumes=$(incus storage volume list default --format csv --columns tn)
   while IFS=, read -r type vol; do
     # Incus 6.0 also lists each snapshot, as NAME/SNAPSHOT.
@@ -60,6 +64,8 @@ if exists default && ! capped; then
     [[ $used =~ ^[0-9]+$ ]] || die "couldn't read how much of pool $tmp $name uses"
     # Room to keep working: a pool that starts nearly full is no use.
     if ((used > cap * 8 / 10)); then
+      # Incus may have autostarted it there after a host reboot.
+      ! running || incus stop "$name"
       incus move "$name" --storage default
       incus config device remove "$name" root
       incus storage delete "$tmp"
@@ -79,6 +85,7 @@ exists default || create default btrfs size="$size"
 incus profile device get default root pool >/dev/null 2>&1 ||
   incus profile device add default root disk path=/ pool=default
 if [[ $(pool) == "$tmp" ]]; then
+  ! running || incus stop "$name"
   incus move "$name" --storage default
   # The move pinned the pool in the sandbox's own config; the profile's root
   # names the same pool, as on a new host.
