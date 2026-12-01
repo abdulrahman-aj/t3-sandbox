@@ -39,7 +39,7 @@ for dev in "${devices[@]}"; do
   # Prefixed, so a device the user added themselves is never touched.
   key=vms-$dev
   has=
-  [[ $'\n'$present == *$'\n'$key:* ]] && has=1
+  [[ $'\n'$present$'\n' == *$'\n'$key:[[:space:]]* ]] && has=1
   if [[ $vms == 1 && -z $has ]]; then
     # 0666 as on the host, so the agent user can use KVM without root. Not
     # required: if the host loses the device (virtualization turned off in
@@ -52,4 +52,4 @@ for dev in "${devices[@]}"; do
   fi
 done
 # Incus checks for KVM once, when its daemon starts.
-[[ -z $added ]] || echo "VMs are on. If Incus already runs in $name, restart it there: systemctl restart incus"
+[[ -z $added ]] || echo "VMs are on. If Incus already runs in $name, restart it there: sudo systemctl restart incus"

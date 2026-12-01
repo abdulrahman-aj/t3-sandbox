@@ -78,7 +78,7 @@ in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recomme
 in_vm incus exec test-sandbox -- su - agent -c \
   '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'
 # shellcheck disable=SC2016 # expanded in the sandbox
-in_vm incus exec test-sandbox -- sh -c 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+in_vm incus exec test-sandbox -- su - agent -c 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
