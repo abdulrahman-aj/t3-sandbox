@@ -69,6 +69,17 @@ in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok'
+# T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
+# -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
+# (here just its firmware) as the agent user.
+in_vm bash "$share/host/vms.sh" test-sandbox 1
+in_vm bash "$share/host/vms.sh" test-sandbox 1
+in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
+in_vm incus exec test-sandbox -- su - agent -c \
+  '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'
+in_vm bash "$share/host/vms.sh" test-sandbox ''
+in_vm bash "$share/host/vms.sh" test-sandbox ''
+in_vm incus exec test-sandbox -- test ! -e /dev/kvm
 in_vm t3-sandbox version
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
 # Not grep -q: it would exit before the listing ends, and pipefail reports

@@ -25,7 +25,7 @@ if [[ -n $config && -f $config ]]; then
     line=${line%$'\r'}
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
     key=${line%%=*} value=${line#*=}
-    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG)$ ]]; then
+    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS)$ ]]; then
       echo "t3-sandbox: ignored line $n of $config: not a known NAME=value setting" >&2
       continue
     fi
@@ -62,7 +62,7 @@ Usage: t3-sandbox COMMAND [ARG]
 
 Settings, in the environment or ~/.config/t3-sandbox/config (see the README):
 T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE, T3_SANDBOX_IMAGE,
-T3_SANDBOX_AGENT_CONFIG.
+T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_VMS (1 lets agents run VMs).
 USAGE
 }
 
@@ -83,6 +83,7 @@ case $cmd in
     # group, which a NixOS rebuild grants before the shell has it.
     as_incus incus network show incusbr0 >/dev/null 2>&1 || sudo bash "$root/host/setup.sh" "$USER" "$pool_size"
     as_incus bash "$root/host/create.sh" "$name" "$image"
+    as_incus bash "$root/host/vms.sh" "$name" "${T3_SANDBOX_VMS:-}"
     # An argument, not the environment, which sudo resets in as_incus.
     as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
     as_incus bash "$root/host/login.sh" "$name"

@@ -10,8 +10,9 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
 - [ ] **Tailnet access.** The sandbox joins the tailnet as your own device, so tailnet policy lets it reach your other
   devices like any of them. Tagging it (e.g. `tag:sandbox`) with inbound-only grants would stop that.
 - [ ] **Kernel boundary.** A container shares the host's kernel. That's fine against agent mistakes and weaker
-  against deliberate prompt injection. `--vm` gives a real boundary at the cost of memory that grows to its cap and
-  stays there.
+  against deliberate prompt injection. `T3_SANDBOX_VMS=1` adds the host's KVM code to what the sandbox can reach.
+  `--vm` gives a real boundary at the cost of memory that grows to its cap and stays there; `T3_SANDBOX_VMS` would
+  then need nested KVM on the host (the `nested` parameter of `kvm_intel` or `kvm_amd`).
 - [ ] **Desktop computer use.** v1 has T3's headless browser. Next: an on-demand XFCE desktop on a virtual display,
   watched through noVNC over Tailscale.
 - [ ] **Availability.** The sandbox is down while the host is off or booted into another OS. A hosted VM fixes that for

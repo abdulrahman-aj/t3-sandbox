@@ -96,6 +96,7 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_AGENT_CONFIG` | unset | A GitHub repo (`owner/name`, may be private; other hosts aren't supported) cloned into the sandbox, whose `make install` deploys your agent instructions and skills |
 | `T3_SANDBOX_POOL_SIZE` | `100GiB` | Storage limit on hosts without a btrfs `/var/lib`; read by the first `up` |
 | `T3_SANDBOX_IMAGE` | `images:ubuntu/26.04` | The sandbox's image |
+| `T3_SANDBOX_VMS` | unset | `1` lets agents run VMs in the sandbox (see [VMs in the sandbox](#vms-in-the-sandbox)) |
 
 The sandbox's disk is btrfs either way, for snapshots that cost only what changed after them. If the host's
 `/var/lib` is on btrfs, the sandbox shares that filesystem with no fixed size. Otherwise it lives in a file that
@@ -134,6 +135,23 @@ opencode. T3's headless browser covers browser tasks.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions
 are in [TODO.md](TODO.md).
+
+### VMs in the sandbox
+
+Off by default. With `T3_SANDBOX_VMS=1`, `t3-sandbox up` passes the host's `/dev/kvm`, `/dev/vsock` and
+`/dev/vhost-vsock` into the sandbox, so agents can run QEMU with KVM or Incus VMs, such as this repo's host tests.
+QEMU needs only `/dev/kvm`. Incus also needs the two vsock devices to talk to its agent in each VM. Unset it and
+run `up` again to remove them. Incus adds and removes devices in a running sandbox, so neither direction restarts
+it. VMs that are already running keep their devices until they stop.
+
+The host needs hardware virtualization turned on, so that `/dev/kvm` exists; `up` stops with a message if it
+doesn't. The KVM code in the host's kernel then becomes reachable from the sandbox. KVM escapes are rare, and the
+sandbox already shares the host's kernel, so this adds to the kernel code an agent can reach without changing the
+kind of risk.
+
+Incus in the sandbox can't set up its usual bridge firewall, because an unprivileged container can't add one of
+its nftables rules. Create the bridge without it:
+`incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false`.
 
 ## Working on this repo
 
