@@ -12,8 +12,6 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
 - [ ] **Kernel boundary.** A container shares the host's kernel. That's fine against agent mistakes and weaker
   against deliberate prompt injection. `--vm` gives a real boundary at the cost of memory that grows to its cap and
   stays there.
-- [ ] **Desktop computer use.** v1 has T3's headless browser. Next: an on-demand XFCE desktop on a virtual display,
-  watched through noVNC over Tailscale.
 - [ ] **Availability.** The sandbox is down while the host is off or booted into another OS. A hosted VM fixes that for
   a monthly fee.
 - [ ] **macOS hosts.** Incus is Linux-only. Colima's `--runtime incus` runs it in a small VM that the macOS `incus`

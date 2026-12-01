@@ -109,6 +109,8 @@ default, or `null` for a btrfs `/var/lib`.
 | `t3-sandbox shell` | Shell as the `agent` user |
 | `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox updated in the last two days and every agent is signed in, with a fix for each failure |
 | `t3-sandbox pair` | Print a fresh pairing code |
+| `t3-sandbox desktop` | Start the sandbox's desktop and print its address (see [Desktop](#desktop)) |
+| `t3-sandbox desktop stop` | Stop the desktop |
 | `t3-sandbox update` | Update now instead of waiting for tonight, then run `doctor`. Take a snapshot first for a fresh rollback point |
 | `t3-sandbox snapshot [name]` | Snapshot before something risky |
 | `t3-sandbox restore` | List snapshots, including the daily ones |
@@ -130,10 +132,28 @@ including the ones you take, is deleted after two weeks. On btrfs, snapshots are
 
 Ubuntu 26.04 rather than NixOS, because agents with root expect `apt install` and prebuilt binaries to work. Nix is
 installed too, so project flakes work. Also: Docker, `gh`, Tailscale, and mise with node, claude, codex, agy and
-opencode. T3's headless browser covers browser tasks.
+opencode. T3's headless browser covers browser tasks, and the desktop covers other GUI apps.
 
 Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions
 are in [TODO.md](TODO.md).
+
+## Desktop
+
+An XFCE desktop that you and the agents share, for apps that need a screen. It runs only while started. Run
+`t3-sandbox desktop` and open the address it prints on any of your tailnet devices to watch the desktop and take
+over mouse and keyboard. Agents start it themselves with `t3-sandbox-desktop` inside the sandbox, so they can
+also hand you the address. They take screenshots with `scrot` and click and type with `xdotool`, as
+[sandbox/AGENTS.md](sandbox/AGENTS.md) tells them. `t3-sandbox desktop stop` ends the session, as does logging out
+of XFCE.
+
+The first start installs its packages, about 330 MB, which takes a minute. While running it uses about 200 MB of
+memory; stopped, it uses none. The display is a fixed 1280x800, so the agents' screen coordinates stay put; your
+browser scales it to fit.
+
+The address is `https://<name>.<tailnet>.ts.net/desktop/`, served beside T3 on the same HTTPS port, so it's on the
+tailnet only. It carries a VNC password in the part after `#`, which browsers don't send to the server. The
+password is new on every start, so an address you shared stops working once the desktop restarts. It guards
+against other people on your tailnet, since anyone in the desktop has the agent's root.
 
 ## Working on this repo
 

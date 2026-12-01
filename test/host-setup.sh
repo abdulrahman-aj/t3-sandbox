@@ -74,4 +74,11 @@ in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null
+# The desktop starts on demand, an agent can drive it, and stopping it leaves
+# nothing running.
+in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop
+in_vm incus file push /root/t3-sandbox/test/desktop-agent.sh test-sandbox/tmp/desktop-agent.sh
+in_vm incus exec test-sandbox -- su - agent -c 'bash /tmp/desktop-agent.sh'
+in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop stop
+in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session"'
 echo "PASS $image"

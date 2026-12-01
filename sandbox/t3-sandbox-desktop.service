@@ -1,0 +1,17 @@
+# The on-demand desktop, as a user service of the agent user: started by
+# t3-sandbox-desktop, never at boot, so nothing runs while it's unused.
+[Unit]
+Description=t3-sandbox desktop (XFCE on display :1, noVNC on the tailnet)
+
+[Service]
+Type=notify
+# The session script reports ready from a child process.
+NotifyAccess=all
+ExecStart=/usr/local/share/t3-sandbox/desktop-session.sh
+# On the tailnet at /desktop beside T3's "/", so it uses T3's HTTPS port
+# and address. Here rather than in t3-sandbox-desktop, so the path goes away
+# however the desktop stops, logging out of XFCE included. "-": a sandbox
+# not on Tailscale (as in the tests) still gets the desktop locally; the
+# timeout because serve can wait for HTTPS to be turned on in the tailnet.
+ExecStartPost=-timeout 10 tailscale serve --bg --https=443 --set-path=/desktop http://127.0.0.1:6080
+ExecStopPost=-timeout 10 tailscale serve --https=443 --set-path=/desktop off

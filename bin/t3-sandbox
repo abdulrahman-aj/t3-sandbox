@@ -53,6 +53,7 @@ Usage: t3-sandbox COMMAND [ARG]
   doctor          Check the sandbox, T3, updates and sign-ins, with fixes
   shell           Open a shell in the sandbox as the agent user
   pair            Print a one-time code to link the sandbox in T3
+  desktop [stop]  Start the sandbox's desktop and print its address, or stop it
   update          Update now instead of nightly, then run doctor
   snapshot [SNAP] Snapshot the sandbox
   restore [SNAP]  List snapshots, or roll back to one
@@ -91,6 +92,8 @@ case $cmd in
   doctor) bash "$root/host/doctor.sh" "$name" ;;
   shell) exec incus exec "$name" -- su - agent ;;
   pair) "${pair[@]}" ;;
+  # Inside, so agents run the same command (sandbox/desktop.sh).
+  desktop) incus exec "$name" -- su - agent -c "t3-sandbox-desktop $(printf %q "${1:-start}")" ;;
   update) bash "$root/host/update.sh" "$name" ;;
   snapshot) incus snapshot create "$name" "$@" ;;
   restore) if (($#)); then incus snapshot restore "$name" "$1"; else incus snapshot list "$name"; fi ;;
