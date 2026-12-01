@@ -25,7 +25,7 @@ if [[ -n $config && -f $config ]]; then
     line=${line%$'\r'}
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
     key=${line%%=*} value=${line#*=}
-    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG)$ ]]; then
+    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS)$ ]]; then
       echo "t3-sandbox: ignored line $n of $config: not a known NAME=value setting" >&2
       continue
     fi
@@ -40,8 +40,8 @@ fi
 # Short host name: an FQDN's dots aren't valid in Incus or Tailscale names.
 name=${T3_SANDBOX_NAME:-$(uname -n | cut -d. -f1)-sandbox}
 image=${T3_SANDBOX_IMAGE:-images:ubuntu/26.04}
-# Only for hosts whose /var/lib isn't on btrfs: the sandbox's storage then
-# lives in a sparse file that grows as used, up to this size.
+# The sandbox's storage lives in a sparse file that grows as used, up to
+# this size, snapshots included.
 pool_size=${T3_SANDBOX_POOL_SIZE:-100GiB}
 
 # completions/ read commands, and descriptions from column 19, out of this.
@@ -58,12 +58,13 @@ Usage: t3-sandbox COMMAND [ARG]
   snapshot [SNAP] Snapshot the sandbox
   restore [SNAP]  List snapshots, or roll back to one
   destroy         Delete the sandbox and its snapshots (asks first)
+  migrate-storage Cap storage an older version left uncapped (asks first)
   uninstall       Destroy the sandbox, then remove Incus from this host
   version         Print the version
 
 Settings, in the environment or ~/.config/t3-sandbox/config (see the README):
 T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE, T3_SANDBOX_IMAGE,
-T3_SANDBOX_AGENT_CONFIG.
+T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_VMS (1 lets agents run VMs).
 USAGE
 }
 
@@ -84,6 +85,7 @@ case $cmd in
     # group, which a NixOS rebuild grants before the shell has it.
     as_incus incus network show incusbr0 >/dev/null 2>&1 || sudo bash "$root/host/setup.sh" "$USER" "$pool_size"
     as_incus bash "$root/host/create.sh" "$name" "$image"
+    as_incus bash "$root/host/vms.sh" "$name" "${T3_SANDBOX_VMS:-}"
     # An argument, not the environment, which sudo resets in as_incus.
     as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
     as_incus bash "$root/host/login.sh" "$name"
@@ -95,9 +97,12 @@ case $cmd in
   # Inside, so agents run the same command (sandbox/desktop.sh).
   desktop) incus exec "$name" -- su - agent -c "t3-sandbox-desktop $(printf %q "${1:-start}")" ;;
   update) bash "$root/host/update.sh" "$name" ;;
-  snapshot) incus snapshot create "$name" "$@" ;;
+  # Without a terminal on stdin, incus reads snapshot config from it, so an
+  # agent's open pipe would make it wait forever.
+  snapshot) incus snapshot create "$name" "$@" </dev/null ;;
   restore) if (($#)); then incus snapshot restore "$name" "$1"; else incus snapshot list "$name"; fi ;;
   destroy) bash "$root/host/destroy.sh" "$name" ;;
+  migrate-storage) bash "$root/host/migrate-storage.sh" "$name" "$pool_size" ;;
   uninstall)
     bash "$root/host/destroy.sh" "$name"
     sudo bash "$root/host/uninstall.sh"
