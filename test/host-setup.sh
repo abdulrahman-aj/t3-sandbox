@@ -77,9 +77,11 @@ in_vm bash "$share/host/vms.sh" test-sandbox 1
 in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
 in_vm incus exec test-sandbox -- su - agent -c \
   '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'
+# shellcheck disable=SC2016 # expanded in the sandbox
+in_vm incus exec test-sandbox -- sh -c 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm bash "$share/host/vms.sh" test-sandbox ''
-in_vm incus exec test-sandbox -- test ! -e /dev/kvm
+in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 in_vm t3-sandbox version
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
 # Not grep -q: it would exit before the listing ends, and pipefail reports

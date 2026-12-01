@@ -44,10 +44,10 @@ check "Updated in the last two days" "${fix}t3-sandbox update" \
 # the node is missing or the container's device rules deny it.
 if [[ ${T3_SANDBOX_VMS:-} == 1 ]]; then
   # shellcheck disable=SC2016 # expanded in the sandbox
-  check "VMs are on: KVM and vsock work in the sandbox" "${fix}t3-sandbox up" \
-    as_agent 'for d in kvm vsock vhost-vsock; do exec 3<>/dev/$d || exit 1; done'
+  check "VMs are on: KVM and vsock work in the sandbox" "${fix}T3_SANDBOX_VMS=1 t3-sandbox up" \
+    as_agent 'for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 else
-  check "VMs are off: no KVM in the sandbox" "${fix}t3-sandbox up" \
+  check "VMs are off: no KVM in the sandbox" "${fix}T3_SANDBOX_VMS= t3-sandbox up" \
     incus exec "$name" -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 fi
 check "GitHub is signed in" "${fix}t3-sandbox up" as_agent 'gh auth status'

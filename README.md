@@ -142,7 +142,8 @@ Off by default. With `T3_SANDBOX_VMS=1`, `t3-sandbox up` passes the host's `/dev
 `/dev/vhost-vsock` into the sandbox, so agents can run QEMU with KVM or Incus VMs, such as this repo's host tests.
 QEMU needs only `/dev/kvm`. Incus also needs the two vsock devices to talk to its agent in each VM. Unset it and
 run `up` again to remove them. Incus adds and removes devices in a running sandbox, so neither direction restarts
-it. VMs that are already running keep their devices until they stop.
+it. VMs that are already running keep their devices until they stop. Incus in the sandbox looks for KVM only when
+it starts, so if it was already running, restart it there with `systemctl restart incus`.
 
 The host needs hardware virtualization turned on, so that `/dev/kvm` exists; `up` stops with a message if it
 doesn't. The KVM code in the host's kernel then becomes reachable from the sandbox. KVM escapes are rare, and the
