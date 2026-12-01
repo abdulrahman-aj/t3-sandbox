@@ -23,15 +23,21 @@ running() { [[ $(incus list --format csv --columns ns | awk -F, -v n="$name" '$1
 # wait for an agent's open pipe.
 create() { incus storage create "$@" </dev/null; }
 
+if exists default && capped && ! exists "$tmp"; then
+  echo "$name's storage is already capped at $(incus storage get default size)"
+  exit 0
+fi
+
 # Checked before any change: Incus would reject a bad size only once the old
 # pool is gone. Incus takes "40GiB" (binary) and "40GB" (decimal), as numfmt
 # does without the B.
-[[ $size =~ ^[0-9]+([KMGTPE]iB|[kMGTPE]B)?$ ]] || die "POOL_SIZE must look like 40GiB, not $size"
+[[ $size =~ ^[0-9]+([KMGTPE]iB|[kMGTPE]B|B)?$ ]] || die "POOL_SIZE must look like 40GiB, not $size"
 cap=$(numfmt --from=auto "${size%B}")
 
 # Only what t3-sandbox makes, so nothing else is moved or deleted. Checked on
-# every run: a move that fails between Incus deleting the source and renaming
-# the copy leaves the sandbox under another name, which this then reports.
+# every run with work left: a move that fails between Incus deleting the
+# source and renaming the copy leaves the sandbox under another name, which
+# this then reports.
 # Standalone assignments so a failed query aborts instead of reading as empty.
 projects=$(incus project list --format csv --columns n)
 [[ $projects == "default (current)" ]] || die "refusing: other Incus projects exist"
@@ -74,7 +80,9 @@ if exists default && ! capped; then
 Raise T3_SANDBOX_POOL_SIZE, or delete old snapshots (t3-sandbox restore lists them), and run this again."
     fi
   fi
-  # Image volumes are unpacked copies; the images themselves stay.
+  # Image volumes are unpacked copies; the images themselves stay. Listed
+  # again: Incus may have pruned a cached image during the move.
+  volumes=$(incus storage volume list default --format csv --columns tn)
   while IFS=, read -r type vol; do
     [[ $type != image ]] || incus storage volume delete default "image/$vol"
   done <<<"$volumes"
