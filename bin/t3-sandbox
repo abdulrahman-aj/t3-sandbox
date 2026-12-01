@@ -40,8 +40,8 @@ fi
 # Short host name: an FQDN's dots aren't valid in Incus or Tailscale names.
 name=${T3_SANDBOX_NAME:-$(uname -n | cut -d. -f1)-sandbox}
 image=${T3_SANDBOX_IMAGE:-images:ubuntu/26.04}
-# Only for hosts whose /var/lib isn't on btrfs: the sandbox's storage then
-# lives in a sparse file that grows as used, up to this size.
+# The sandbox's storage lives in a sparse file that grows as used, up to
+# this size, snapshots included.
 pool_size=${T3_SANDBOX_POOL_SIZE:-100GiB}
 
 # completions/ read commands, and descriptions from column 19, out of this.
@@ -57,6 +57,7 @@ Usage: t3-sandbox COMMAND [ARG]
   snapshot [SNAP] Snapshot the sandbox
   restore [SNAP]  List snapshots, or roll back to one
   destroy         Delete the sandbox and its snapshots (asks first)
+  migrate-storage Cap storage an older version left uncapped (asks first)
   uninstall       Destroy the sandbox, then remove Incus from this host
   version         Print the version
 
@@ -98,6 +99,7 @@ case $cmd in
   snapshot) incus snapshot create "$name" "$@" </dev/null ;;
   restore) if (($#)); then incus snapshot restore "$name" "$1"; else incus snapshot list "$name"; fi ;;
   destroy) bash "$root/host/destroy.sh" "$name" ;;
+  migrate-storage) bash "$root/host/migrate-storage.sh" "$name" "$pool_size" ;;
   uninstall)
     bash "$root/host/destroy.sh" "$name"
     sudo bash "$root/host/uninstall.sh"
