@@ -18,8 +18,10 @@ incus profile edit t3-sandbox <"$repo/host/profile.yaml"
 if ! incus info "$name" >/dev/null 2>&1; then
   incus launch "$image" "$name" --profile default --profile t3-sandbox --profile t3-sandbox-limits
 fi
-# Sandboxes made before the limits profile existed.
-[[ $'\n'$(incus config show "$name")$'\n' == *$'\n- t3-sandbox-limits\n'* ]] || incus profile add "$name" t3-sandbox-limits
+# Sandboxes made before the limits profile existed. Not grep -q, whose early
+# exit pipefail would report; any indentation, which differs in Incus 7.
+incus config show "$name" | grep -Ex '[[:space:]]*- t3-sandbox-limits' >/dev/null ||
+  incus profile add "$name" t3-sandbox-limits
 # Re-provisioning a stopped sandbox needs it running.
 # CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.
 state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { print $2 }')

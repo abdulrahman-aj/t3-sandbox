@@ -110,8 +110,11 @@ incus_value() {
 same() {
   if [[ $1 == memory ]]; then [[ $(bytes "$2") == "$(bytes "$3")" ]]; else [[ $2 == "$3" ]]; fi
 }
-# A key's value in `incus config show` YAML, unquoted; empty if unset.
-yaml_get() { awk -v k="  $2:" 'index($0, k " ") == 1 { v = substr($0, length(k) + 2); gsub(/^"|"$/, "", v); print v }' <<<"$1"; }
+# A key's value in `incus config show` YAML, unquoted; empty if unset. Any
+# indentation: Incus 6 and 7 indent differently.
+yaml_get() {
+  awk -v k="$2:" '{ sub(/^[ \t]+/, "") } index($0, k " ") == 1 { v = substr($0, length(k) + 2); gsub(/^["\047]|["\047]$/, "", v); print v }' <<<"$1"
+}
 
 state=
 if incus info "$name" >/dev/null 2>&1; then
