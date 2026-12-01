@@ -3,22 +3,34 @@
 # from `make packages` (on NixOS, nix/module.nix), run its host/setup.sh and
 # host/create.sh, then check the sandbox they made. Covers what `t3-sandbox up`
 # does before its Tailscale and sign-in steps, which need a person.
-# Needs this host's Incus, about 8 GiB of free RAM and 15 GiB of disk.
-# Usage: test/host-setup.sh IMAGE, such as images:debian/13. For Fedora, use
-# images:fedora/45/cloud: the plain image doesn't grow its root to the disk.
+# Needs this host's Incus, about 8 GiB of free RAM and 35 GiB of disk.
+# Usage: test/host-setup.sh IMAGE [btrfs], such as images:debian/13. For
+# Fedora, use images:fedora/45/cloud: the plain image doesn't grow its root to
+# the disk. btrfs puts /var/lib/incus on a btrfs disk of its own, holding the
+# uncapped pool that 0.1.2 and older made there, which migrate-storage then
+# caps (not on NixOS).
 set -euo pipefail
 
-image=${1:?usage: host-setup.sh IMAGE}
+image=${1:?usage: host-setup.sh IMAGE [btrfs]}
+btrfs=${2:-}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 vm=t3s-test-$(tr -c 'a-z0-9\n' - <<<"${image#*:}")
 # A login shell: on NixOS, incus exec otherwise has no PATH or NIX_PATH.
 in_vm() { incus exec "$vm" -- /bin/sh -lc '"$@"' sh "$@"; }
 
 # Secure Boot off: some images (NixOS) refuse it.
-incus launch "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c security.secureboot=false \
+incus init "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c security.secureboot=false \
   -d root,size=30GiB
-# KEEP=1 leaves the VM for debugging; delete it with `incus delete --force`.
-[[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"' EXIT
+# KEEP=1 leaves the VM (and its btrfs volume) for debugging; delete them with
+# `incus delete --force` and `incus storage volume delete`.
+[[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"; incus storage volume delete default "$vm" 2>/dev/null || true' EXIT
+# Bigger than the 20 GiB pool plus the sandbox, so an uncapped pool on it
+# fails the fill test below.
+if [[ -n $btrfs ]]; then
+  incus storage volume create default "$vm" --type=block size=40GiB
+  incus config device add "$vm" btrfs disk pool=default source="$vm"
+fi
+incus start "$vm"
 
 timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
 # Boot services must finish first: Arch's pacman-init.service sets up the
@@ -50,6 +62,15 @@ else
       in_vm sh -c 'pacman -Syu --noconfirm && pacman -U --noconfirm /root/t3-sandbox/packages/*.pkg.tar.zst' ;;
     *) echo "no package for $image" >&2; exit 1 ;;
   esac
+  if [[ -n $btrfs ]]; then
+    # After the install, which brings btrfs-progs; Incus may have started and
+    # filled its directory already. In fstab for the reboot below.
+    # shellcheck disable=SC2016 # expanded in the VM
+    in_vm sh -c 'systemctl stop incus.service incus.socket; mkdir -p /var/lib/incus &&
+      dev=$(readlink -f /dev/disk/by-id/*incus_btrfs) && mkfs.btrfs -q "$dev" && mount "$dev" /mnt &&
+      cp -a /var/lib/incus/. /mnt/ && umount /mnt &&
+      echo "UUID=$(blkid -s UUID -o value "$dev") /var/lib/incus btrfs defaults 0 0" >>/etc/fstab && mount /var/lib/incus'
+  fi
   # Installing can upgrade the kernel (Arch), which needs the reboot that
   # setup.sh asks for.
   # shellcheck disable=SC2016 # expanded in the VM
@@ -57,11 +78,20 @@ else
     incus restart "$vm"
     timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
   fi
+  if [[ -n $btrfs ]]; then
+    in_vm systemctl start incus.socket incus.service
+    # What host/setup.sh made on a btrfs /var/lib until 0.1.2.
+    in_vm incus storage create default btrfs source=/var/lib/incus/storage-pools/default </dev/null
+  fi
   # Twice: the second run must be a no-op that succeeds.
   in_vm bash "$share/host/setup.sh" root 20GiB
   in_vm bash "$share/host/setup.sh" root 20GiB
 fi
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
+if [[ -n $btrfs ]]; then
+  echo y | in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_POOL_SIZE=20GiB t3-sandbox migrate-storage
+fi
 
 echo "== checks"
 in_vm sh -c 'findmnt -no FSTYPE --target /var/lib; incus storage show default | grep -E "^driver|source|size"'
@@ -70,8 +100,26 @@ in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok'
 in_vm t3-sandbox version
-in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null
-echo "PASS $image"
+
+echo "== disk cap"
+# Fill the sandbox until its disk is full, keep that in a snapshot, delete it
+# and fill again. However much the snapshots keep, the host loses at most the
+# pool's 20 GiB.
+host_free() { in_vm df -B1 --output=avail /var/lib/incus | tail -1; }
+before=$(host_free)
+for i in 1 2; do
+  # dd stops when the disk is full.
+  in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M 2>/dev/null; sync'
+  # Under 1 GiB left: the fill stopped at the limit, not for another reason.
+  left=$(in_vm incus exec test-sandbox -- df -B1 --output=avail / | tail -1)
+  ((left < 1 << 30)) || { echo "the fill stopped with $((left >> 20)) MiB left" >&2; exit 1; }
+  in_vm incus snapshot create test-sandbox "fill$i" </dev/null
+  in_vm incus exec test-sandbox -- rm /fill
+done
+lost=$((before - $(host_free)))
+echo "the host lost $((lost >> 20)) MiB to a full sandbox and its snapshots"
+((lost <= 20 << 30)) || { echo "more than the 20 GiB pool" >&2; exit 1; }
+echo "PASS $image${btrfs:+ ($btrfs)}"

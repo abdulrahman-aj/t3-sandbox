@@ -94,13 +94,24 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | --- | --- | --- |
 | `T3_SANDBOX_NAME` | `<host>-sandbox` | The sandbox's name, which is also its tailnet device and HTTPS address (`https://<name>.<tailnet>.ts.net`) |
 | `T3_SANDBOX_AGENT_CONFIG` | unset | A GitHub repo (`owner/name`, may be private; other hosts aren't supported) cloned into the sandbox, whose `make install` deploys your agent instructions and skills |
-| `T3_SANDBOX_POOL_SIZE` | `100GiB` | Storage limit on hosts without a btrfs `/var/lib`; read by the first `up` |
+| `T3_SANDBOX_POOL_SIZE` | `100GiB` | The most host disk the sandbox and its snapshots can take; read by the first `up` and by `migrate-storage` |
 | `T3_SANDBOX_IMAGE` | `images:ubuntu/26.04` | The sandbox's image |
 
-The sandbox's disk is btrfs either way, for snapshots that cost only what changed after them. If the host's
-`/var/lib` is on btrfs, the sandbox shares that filesystem with no fixed size. Otherwise it lives in a file that
-grows as used, up to `T3_SANDBOX_POOL_SIZE`. On NixOS the module's `poolSize` decides instead: a 100 GiB file by
-default, or `null` for a btrfs `/var/lib`.
+The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
+`/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on
+any host filesystem. An agent that fills it gets "no space left" errors inside the sandbox, and the host keeps the
+rest of its disk. Space the sandbox frees goes back to the host unless a snapshot still holds it. To raise the
+limit later, run `incus storage set default size=60GiB`; it can't shrink. On NixOS the module's `poolSize` decides
+instead: a 100 GiB file by default, or `null` to put the storage straight on a btrfs `/var/lib` with no limit.
+
+### Capping an older sandbox
+
+On a btrfs `/var/lib`, version 0.1.2 and older put the storage straight on the host's filesystem with no limit.
+`t3-sandbox migrate-storage` moves the sandbox and its snapshots into a `T3_SANDBOX_POOL_SIZE` file. The sandbox
+is stopped while its data is copied out to a temporary pool and back, since Incus can't rename the pool. The
+command refuses to start if the host has less free space than the limit. If the sandbox turns out to take more
+than 80% of the limit, it moves it back unchanged and says so. Re-running it after a failure picks up where it
+stopped.
 
 ## Day to day
 
@@ -124,7 +135,9 @@ thanks to Docker's live-restore, which provisioning turns on unless `/etc/docker
 `t3-sandbox doctor` reports a sandbox that hasn't updated in two days.
 
 While the sandbox is running, Incus takes a snapshot every day at 3:00, an hour before the update. Every snapshot,
-including the ones you take, is deleted after two weeks. On btrfs, snapshots are copy-on-write and cheap.
+including the ones you take, is deleted after two weeks. Snapshots are copy-on-write: each holds only what changed
+since, and that counts toward the storage limit. If the sandbox runs out of space, `t3-sandbox restore` lists the
+snapshots and `incus snapshot delete <sandbox> <snapshot>` frees what one holds.
 
 ## What's inside
 

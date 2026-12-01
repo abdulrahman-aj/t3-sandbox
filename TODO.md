@@ -22,9 +22,6 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   depends on GNU ones. Deferred: no one needs it yet, and only a real Mac can test it, since GitHub's Apple Silicon
   runners can't nest VMs. Unknowns: Colima's storage driver (copy-on-write snapshots?) and Tailscale in the nested
   container.
-- [ ] **Disk limit.** On a host whose `/var/lib` is on btrfs, the sandbox's pool shares that filesystem with no cap,
-  so an agent filling it would break the host too, and snapshots keep deleted data for two weeks. Revisit with
-  a bigger NVMe; the fixed-size pool file that non-btrfs hosts get is the fix.
 - [ ] **Snapshot client hang.** On 2026-11-30, `incus snapshot create` sometimes hung for minutes, even with the
   sandbox idle, while the daemon listed no operation. Other snapshots in the same 20 minutes took 0.04s. Only
   `t3-sandbox snapshot` calls it now; the daily snapshot is the daemon's own. Find the cause in the daemon's log
