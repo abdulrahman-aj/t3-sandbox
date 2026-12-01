@@ -175,6 +175,19 @@ limits reset
 [[ $(cg memory.max) == 17179869184 ]]
 limits
 in_vm bash /root/t3-sandbox/test/cpu-priority.sh test-sandbox
+# Upgrading from 0.1.2, `up` gives every instance that inherits the memory
+# limit from the shared profile its own copy before removing it there, and
+# keeps overrides.
+in_vm incus profile set t3-sandbox limits.memory=16GiB
+in_vm incus config unset test-sandbox limits.memory
+in_vm sh -c 'incus create images:ubuntu/26.04 legacy --profile default --profile t3-sandbox </dev/null'
+limits cpus=2
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+[[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
+[[ $(cg memory.max) == 17179869184 ]]
+cpus_are 2
+limits reset
+in_vm incus delete legacy
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null

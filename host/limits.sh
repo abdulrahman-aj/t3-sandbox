@@ -183,8 +183,9 @@ if [[ $action != show ]]; then
   # A memory limit below what the sandbox holds is one Incus applies anyway:
   # the kernel drops cache, then kills processes in the sandbox (maybe T3 or
   # an agent) until the rest fits. Refused instead, with 10% headroom so the
-  # programs' own files still fit in cache.
-  if [[ $state == RUNNING ]]; then
+  # programs' own files still fit in cache. Any state but stopped: Incus
+  # also applies limits to a frozen (paused) container.
+  if [[ $state != STOPPED ]]; then
     target_bytes=$(bytes "${target[memory]}")
     current_bytes=$(bytes "${effective[memory]}" || echo $((1 << 62)))
     if ((target_bytes < current_bytes)); then
@@ -230,7 +231,7 @@ if [[ $action == sync ]]; then
   exit 0
 fi
 
-declare -A use=([memory]=stopped [cpus]='' [priority]='')
+declare -A use=([memory]=${state,,} [cpus]='' [priority]='')
 if [[ $state == RUNNING ]]; then
   start=$(date +%s%N)
   out0=$(stats) || die "couldn't read $name's resource use"

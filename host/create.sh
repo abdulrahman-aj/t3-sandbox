@@ -14,9 +14,23 @@ settings=("${3-}" "${4-}" "${5-}")
 incus profile show t3-sandbox >/dev/null 2>&1 || incus profile create t3-sandbox
 limits() { bash "$repo/host/limits.sh" "$name" "${settings[@]}" sync; }
 # Before the profile edit, so an invalid setting stops `up` before it changes
-# anything, and a sandbox from 0.1.2, whose memory limit was on the profile,
-# has it on the instance before the edit removes it.
+# anything.
 if incus info "$name" >/dev/null 2>&1; then limits; fi
+# 0.1.2 and older put the memory limit on this profile, which is shared by
+# name, and the edit below removes it. So every instance still inheriting it,
+# this sandbox or another one, first gets the same limit of its own.
+cap=$(incus profile get t3-sandbox limits.memory)
+if [[ -n $cap ]]; then
+  # used_by lists /1.0/instances/NAME, with ?project=P outside the default,
+  # and may list snapshots, which keep their own config.
+  for user in $(incus profile show t3-sandbox | sed -n 's|.*/1\.0/instances/||p'); do
+    [[ $user != */snapshots/* ]] || continue
+    inst=${user%%\?*} project=default
+    [[ $user != *project=* ]] || project=${user##*project=}
+    [[ -n $(incus config get --project "$project" "$inst" limits.memory) ]] ||
+      incus config set --project "$project" "$inst" limits.memory="$cap"
+  done
+fi
 incus profile edit t3-sandbox <"$repo/host/profile.yaml"
 
 if ! incus info "$name" >/dev/null 2>&1; then
