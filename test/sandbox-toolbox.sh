@@ -45,13 +45,18 @@ check openssl openssl version
 check uv uv --version
 check yq sh -c 'yq --version | grep mikefarah'
 
-# sudo drops DEBIAN_FRONTEND, so only debconf's own setting keeps a package's
-# question from waiting. In a terminal, where debconf would show a dialog,
-# with input that stays open, so a dialog waits until the timeout.
-reconfigure() {
-  TERM=xterm timeout 120 script -qec 'sudo dpkg-reconfigure tzdata' /dev/null < <(sleep 150 2>/dev/null)
+# sudo drops DEBIAN_FRONTEND, so only debconf's own setting keeps a
+# package's question from waiting. A question the way a maintainer script
+# asks it (dpkg-reconfigure would ignore the setting), in a terminal, where
+# debconf would show a dialog, with input that stays open, so a dialog waits
+# until the timeout.
+printf '%s\n' '#!/bin/sh' '. /usr/share/debconf/confmodule' 'db_fset tzdata/Areas seen false' \
+  'db_input critical tzdata/Areas || true' 'db_go' >ask
+chmod +x ask
+ask() {
+  TERM=xterm timeout 120 script -qec "sudo $PWD/ask" /dev/null < <(sleep 150 2>/dev/null)
 }
-check debconf-noninteractive reconfigure
+check debconf-noninteractive ask
 check nix-trusted-users sh -c 'nix config show trusted-users | grep -w agent'
 check nix-daemon-trusts-agent sh -c "nix store info --json | jq -e '.trusted == true or .trusted == 1'"
 mkdir trust && printf '[env]\nTOOLBOX_TRUST_PROBE = "1"\n' >trust/mise.toml

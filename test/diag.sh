@@ -12,7 +12,6 @@ x git config --system --list
 x sh -c 'git config --system --get-all filter.lfs.clean | wc -l'
 uid=$(incus exec "$name" -- id -u agent)
 echo "== exec --user env"; incus exec --user "$uid" "$name" -- env
-echo "== exec --user bash -c PATH"; incus exec --user "$uid" "$name" -- bash -c 'echo HOME=$HOME PATH=$PATH'
 echo "== root exec bash -c PATH"; incus exec "$name" -- bash -c 'echo HOME=$HOME PATH=$PATH'
 echo "== root su - PATH"; incus exec "$name" -- su - -c 'echo PATH=$PATH'
 a 'echo PATH=$PATH; systemctl --user show-environment | grep ^PATH'
@@ -20,9 +19,8 @@ a 'cat ~/.profile | tail -5; tail -3 ~/.bashrc; cat ~/.config/mise/config.toml'
 a 'sudo sh -c "echo sudo PATH=\$PATH"'
 a 'nix store info; nix config show trusted-users'
 echo "== debconf negative control (expect 124)"
-incus exec "$name" -- su - agent -c "TERM=xterm timeout 60 script -qec 'sudo env DEBIAN_FRONTEND=dialog dpkg-reconfigure tzdata' /dev/null < <(sleep 90 2>/dev/null) >/dev/null 2>&1; echo rc=\$?"
-echo "== debconf positive (expect 0)"
-incus exec "$name" -- su - agent -c "TERM=xterm timeout 60 script -qec 'sudo dpkg-reconfigure tzdata' /dev/null < <(sleep 90 2>/dev/null) >/dev/null 2>&1; echo rc=\$?"
+incus exec "$name" -- su - agent -c "cd \$(mktemp -d) && printf '%s\n' '#!/bin/sh' '. /usr/share/debconf/confmodule' 'db_fset tzdata/Areas seen false' 'db_input critical tzdata/Areas || true' 'db_go' >ask && chmod +x ask && TERM=xterm timeout 60 script -qec \"sudo env DEBIAN_FRONTEND=dialog \$PWD/ask\" /dev/null < <(sleep 90 2>/dev/null) >/dev/null 2>&1; echo rc=\$?"
+echo "== exec --user bash -c PATH (after fix)"; incus exec --user "$(incus exec "$name" -- id -u agent)" "$name" -- bash -c 'echo HOME=$HOME PATH=$PATH'
 a 'bwrap --ro-bind / / --dev /dev true; echo bwrap rc=$?'
 a 'strace -o /dev/null true; echo strace rc=$?'
 echo "== disk"

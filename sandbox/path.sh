@@ -6,6 +6,11 @@
 # PATH that already has these entries or that other scripts prepend to again
 # (Ubuntu's ~/.profile, Nix's profile script), so it also drops repeats.
 # Relative to HOME, so root gets its own directories, not the agent's.
+# `incus exec --user` leaves HOME empty; mise needs it too.
+if [ -z "${HOME:-}" ]; then
+  HOME=$(getent passwd "$(id -u)" | cut -d: -f6)
+  export HOME
+fi
 for t3s_dir in /nix/var/nix/profiles/default/bin "$HOME/.nix-profile/bin" \
   "$HOME/.local/share/mise/shims" "$HOME/.local/bin"; do
   PATH=$t3s_dir:$PATH
