@@ -3,8 +3,8 @@
 An isolated Ubuntu machine on your Linux host where a T3 Code server and its agents work with full root, so they never
 stop to ask. It's an unprivileged [Incus](https://linuxcontainers.org/incus/) system container: root inside maps to
 an unused ID range on the host, so your files on the host stay out of reach. Its network reaches the internet but
-not the host or your LAN. It shows up on your tailnet as its own device, and you link it in T3 like any other
-environment.
+not the host or your LAN. It shows up on your tailnet as its own device, where tailnet policy decides what it can
+reach, and you link it in T3 like any other environment.
 
 ## Install
 
@@ -135,11 +135,11 @@ opencode. T3's headless browser covers browser tasks.
 
 The sandbox has its own Incus bridge, `t3-sandbox`, with a network ACL that rejects connections to private
 addresses: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, link-local 169.254.0.0/16 and 100.64.0.0/10, where tailnet
-addresses live. So the sandbox can't reach the host's services or other machines on your LAN. The internet works,
-and so do the bridge's DHCP and DNS and Docker containers inside the sandbox. Tailnet traffic goes through the
-sandbox's own Tailscale, which the ACL doesn't see, so tailnet policy decides what it reaches there. On hosts set up
-before the ACL existed, the next `t3-sandbox up` moves the sandbox to the bridge, which changes its local IP
-address once.
+addresses live. So the sandbox can't reach the host's services or other machines on your LAN. A host with a public
+address on one of its own interfaces is the exception: the sandbox reaches it there. The internet works, and so do
+the bridge's DHCP and DNS and Docker containers inside the sandbox. Tailnet traffic goes through the sandbox's own
+Tailscale, which the ACL doesn't see, so tailnet policy decides what it reaches there. On hosts set up before the
+ACL existed, the next `t3-sandbox up` moves the sandbox to the bridge, which changes its local IP address once.
 
 Tailscale on the sandbox finds its peers through the internet. Your laptop, when it's on the same LAN as the host,
 can't connect to the sandbox through a LAN address, so it connects directly only if your router supports hairpin
