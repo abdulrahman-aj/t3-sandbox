@@ -38,3 +38,17 @@ command -v t3 >/dev/null || npx -y t3@latest install
 # Chrome libraries and sandbox permission for T3's built-in headless browser,
 # which agents use for browser tasks. Needs root; HOME locates T3's runtime.
 sudo --preserve-env=HOME ~/.local/bin/t3 browser setup
+
+# T3's own background service, t3code.service. Installed here, not by
+# connect.sh's `t3 up`: with T3 Connect and LAN access both off, `t3 up` keeps
+# a service that exists but never installs one. A new service listens on
+# 127.0.0.1 only (install writes T3CODE_LAN=false to ~/.t3/service.env), and
+# `t3 update` repoints it at each new version, so the nightly update keeps it
+# current. Only when none is installed: re-provisioning leaves a running
+# service alone, and install would refuse one newer than this CLI. A
+# standalone assignment, so a failed `t3 status` stops provisioning instead
+# of reading as no service.
+status=$(t3 status --json)
+if jq -e '.service.installed == false' <<<"$status" >/dev/null; then
+  t3 service install
+fi
