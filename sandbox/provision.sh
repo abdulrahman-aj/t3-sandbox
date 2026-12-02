@@ -100,7 +100,7 @@ ln -sfn "$dir/desktop.sh" /usr/local/bin/t3-sandbox-desktop
 # Tells every agent harness where it is (sandbox/AGENTS.md), through hooks
 # that add to the user's own instructions (agent-config) instead of replacing
 # them: system config for Claude, Codex and OpenCode here, and agy's
-# GEMINI.md in provision-user.sh. Every harness, not only T3_SANDBOX_AGENTS:
+# GEMINI.md in agy-note.sh. Every harness, not only T3_SANDBOX_AGENTS:
 # each file is read only by its own agent, so the others cost nothing, and an
 # agent added later (by `up` or by an agent with mise) finds its note there.
 install -D -m 0644 "$dir/AGENTS.md" /etc/t3-sandbox/AGENTS.md

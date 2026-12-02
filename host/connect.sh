@@ -22,7 +22,6 @@ git_email=$(git config user.email || true)
 # is already logged in takes one more login. --reset makes this the device's
 # whole configuration, so settings from an older run can't make it fail.
 tag=tag:t3-sandbox
-policy=$(dirname "$0")/tailnet-policy.md
 # jq inside, where it's installed; the host may not have it.
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 ts_jq() { incus exec "$name" -- sh -c 'tailscale status --json | jq "$@"' sh "$@"; }
@@ -31,16 +30,21 @@ tagged() { ts_jq -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&
 # The policy's test names the user's login, which only an untagged device
 # still shows.
 login=$(ts_jq -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
-# Filled into the test lines only, so the text explaining YOUR_LOGIN still
-# reads right; left for the user when unknown (a device never logged in).
-show_policy() { sed "${login:+/\"proto\"/s/YOUR_LOGIN/$login/g}" "$policy" >&2; }
+show_policy() { bash "$(dirname "$0")/tailnet-policy.sh" "$login" >&2; }
 up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tag")
 if ! tagged && ts_jq -e '.BackendState == "Running"' >/dev/null 2>&1; then
   up+=(--force-reauth)
 fi
-if ! incus exec "$name" -- "${up[@]}"; then
-  # Already tagged, so Tailscale's error above is the problem, not the policy.
-  tagged && exit 1
+# Shown as it runs, for the login link, and kept so a failure names its fix:
+# the policy only when Tailscale refused the tag.
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+if ! incus exec "$name" -- "${up[@]}" 2>&1 | tee "$out"; then
+  if grep -Eqi 'tags.*(invalid|not permitted)' "$out"; then
+    echo "Your tailnet policy doesn't let $name use $tag yet." >&2
+    show_policy
+  fi
+  exit 1
 fi
 if ! tagged; then
   echo "$name isn't tagged $tag yet." >&2
@@ -49,11 +53,16 @@ if ! tagged; then
 fi
 # Tagged isn't enough without the policy's other parts; a smoke check, since
 # the policy's test is what enforces it.
-if ! as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' >&2; then
-  echo "$name can still reach your other devices." >&2
-  show_policy
-  exit 1
-fi
+status=0
+as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' >&2 || status=$?
+case $status in
+  0) ;;
+  1) echo "$name can still reach your other devices." >&2
+     show_policy
+     exit 1 ;;
+  *) echo "Couldn't check whether $name reaches your other devices; the reason is above." >&2
+     exit 1 ;;
+esac
 
 # Reuses this host's GitHub login and identity so agents can clone and push.
 gh auth token | as_agent 'gh auth login --with-token && gh auth setup-git'
@@ -75,6 +84,8 @@ if [[ -n $agent_config ]]; then
     { echo "/home/agent/agent-config in $name is a clone of $cloned, not $agent_config; delete it to switch" >&2; exit 1; }
   as_agent 'make -C ~/agent-config install'
 fi
+# After agent-config, which may deploy a GEMINI.md of its own.
+as_agent 'bash /usr/local/share/t3-sandbox/agy-note.sh'
 
 # T3's background service (provision-user.sh installs it) stays on loopback,
 # published to the tailnet over HTTPS: T3 refuses to link over plain http, and
@@ -82,3 +93,21 @@ fi
 # off if anything turned them on.
 as_agent 't3 up --no-lan --no-connect --yes'
 as_agent 'tailscale serve --bg --https=443 http://127.0.0.1:3773'
+
+# The policy's inbound rule, which the outbound smoke check can't see: any
+# TCP connection to the HTTPS address counts, since T3 may still be starting.
+# Only a host on the tailnet can tell; without one (Tailscale off on this
+# host, or a WSL host's Windows), a failure here proves nothing.
+dns=$(ts_jq -r .Self.DNSName)
+url=https://${dns%.}/
+connects() { [[ $(curl -s -o /dev/null --connect-timeout 5 --max-time 10 -w '%{time_connect}' "$url") != 0.000000 ]]; }
+for _ in 1 2 3 4 5; do
+  connects && exit 0
+  sleep 2
+done
+if tailscale status >/dev/null 2>&1; then
+  echo "$url doesn't answer this host over the tailnet." >&2
+  show_policy
+  exit 1
+fi
+echo "Couldn't check $url from this host, which isn't on the tailnet. If it doesn't open on your devices, see $(dirname "$0")/tailnet-policy.md." >&2

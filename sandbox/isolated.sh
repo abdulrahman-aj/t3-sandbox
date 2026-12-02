@@ -13,17 +13,25 @@ peers=$(jq -r '.Peer // {} | .[] | select(.Online) | .HostName as $h | .Tailscal
   { echo "can't list tailnet devices" >&2; exit 2; }
 
 # Tailscale drops packets its policy denies, so a blocked connection times out
-# (124). A connection, or a refusal, means the policy let it through.
-reached=0
+# (124). A connection, or a refusal, means the policy let it through. Any
+# other failure (no route, timeout itself failing) can't tell either way.
+reached=0 unsure=0
 while read -r ip host; do
   [[ -n $ip ]] || continue
   for port in 22 443; do
+    # C locale, for bash's English error message.
     # shellcheck disable=SC2016 # the inner bash's arguments
-    timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$ip" "$port" 2>/dev/null
-    if [[ $? != 124 ]]; then
+    err=$(LC_ALL=C timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$ip" "$port" 2>&1)
+    status=$?
+    if ((status == 0)) || [[ $err == *"Connection refused"* ]]; then
       echo "reaches $host ($ip) on port $port"
       reached=1
+    elif ((status != 124)); then
+      echo "can't probe $host ($ip) on port $port: ${err:-exit $status}" >&2
+      unsure=1
     fi
   done
 done <<<"$peers"
-exit $reached
+((reached)) && exit 1
+((unsure)) && exit 2
+exit 0

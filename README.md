@@ -69,9 +69,10 @@ Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for 
 1. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
    run `t3-sandbox up` again, since Incus can't start until then.
 2. A Tailscale login link for the sandbox's own device, tagged `tag:t3-sandbox` so it can't reach your other
-   devices. Until your tailnet policy allows the tag, `up` stops and prints the change to make
-   ([host/tailnet-policy.md](host/tailnet-policy.md)); make it, then run `up` again. A sandbox that joined before
-   the tag asks for this login once more.
+   devices. Until your tailnet policy allows the tag and lets your devices reach the sandbox's HTTPS address,
+   `up` stops and prints the change to make ([host/tailnet-policy.md](host/tailnet-policy.md)); make it, then run
+   `up` again. `up` checks that address from this host, so on a host that isn't on the tailnet it only says it
+   couldn't check. A sandbox that joined before the tag asks for this login once more.
 
 It ends by printing a pairing link. Paste it into T3 on your laptop to link the sandbox. Then sign the agents in
 from T3, as the lines above the link remind you:

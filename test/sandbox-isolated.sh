@@ -2,7 +2,7 @@
 # Run by test/sandbox.sh as the agent user: the isolation smoke check
 # (sandbox/isolated.sh) against a fake tailscale, since the test sandbox has
 # no tailnet. It fails when an online device answers, and it can't pass when
-# it can't read Tailscale's status.
+# it can't read Tailscale's status or a probe fails locally.
 set -uo pipefail
 
 bin=$(mktemp -d)
@@ -37,5 +37,10 @@ fake "$(peer 127.0.0.1 true)"
 expect 1 "an online device that refuses"
 fake "$(peer 127.0.0.1 false)"
 expect 0 "an offline device"
+# A probe that fails locally (timeout's own error) can't tell.
+fake "$(peer 127.0.0.1 true)"
+printf '#!/bin/sh\nexit 125\n' >"$bin/timeout"
+chmod +x "$bin/timeout"
+expect 2 "a probe that fails locally"
 ((failed == 0)) && echo isolated-ok
 exit $failed

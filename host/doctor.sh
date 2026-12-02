@@ -43,7 +43,7 @@ case $? in
   0) echo "ok    $name opened no SSH or HTTPS connection to your online tailnet devices (smoke check)" ;;
   1) echo "FAIL  $name reached your other tailnet devices (${out//$'\n'/; })  ->  see $(dirname "$0")/tailnet-policy.md"
      failed=1 ;;
-  *) echo "FAIL  isolation check didn't run in $name  ->  ${fix}t3-sandbox up"
+  *) echo "FAIL  isolation check couldn't tell in $name (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
      failed=1 ;;
 esac
 check "T3 service is running" "${fix}t3-sandbox up" \

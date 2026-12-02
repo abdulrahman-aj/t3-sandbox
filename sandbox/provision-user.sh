@@ -66,15 +66,5 @@ if jq -e '.service.installed == false' <<<"$status" >/dev/null; then
   t3 service install
 fi
 
-# The sandbox note (see provision.sh) for agy, which combines GEMINI.md with
-# AGENTS.md in its home. Not its rules folder: T3 runs agy with a private home
-# that links in only these two files from ~/.gemini. Left alone if something
-# else, such as agent-config, put a GEMINI.md there.
-note=/etc/t3-sandbox/AGENTS.md
-gemini=~/.gemini/GEMINI.md
-if [[ $(readlink "$gemini") == "$note" ]] || [[ ! -e $gemini && ! -L $gemini ]]; then
-  mkdir -p ~/.gemini
-  ln -sfn "$note" "$gemini"
-else
-  echo "left $gemini alone, so agy won't see $note" >&2
-fi
+# The sandbox note (see provision.sh) for agy.
+bash "$dir/agy-note.sh"

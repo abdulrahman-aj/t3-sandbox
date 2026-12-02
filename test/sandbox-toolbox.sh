@@ -81,6 +81,17 @@ opencode_note() { opencode debug config | jq -e --arg n "$note" '[.. | strings] 
 check note-opencode opencode_note
 check note-claude cmp /etc/claude-code/CLAUDE.md "$note"
 check note-agy cmp ~/.gemini/GEMINI.md "$note"
+# A GEMINI.md the user has keeps its text, stays a link, and holds the note
+# once however often provisioning runs.
+agy_keeps_own() (
+  export HOME=$tmp/agy-home
+  mkdir -p "$HOME/.gemini" "$HOME/config" && echo 'my own rule' >"$HOME/config/GEMINI.md"
+  ln -s ../config/GEMINI.md "$HOME/.gemini/GEMINI.md"
+  bash /usr/local/share/t3-sandbox/agy-note.sh && bash /usr/local/share/t3-sandbox/agy-note.sh &&
+    [[ -L $HOME/.gemini/GEMINI.md ]] && grep -qx 'my own rule' "$HOME/config/GEMINI.md" &&
+    [[ $(grep -cxF "$(head -n1 "$note")" "$HOME/config/GEMINI.md") == 1 ]]
+)
+check note-agy-own-gemini agy_keeps_own
 
 cd ~ && rm -rf "$tmp"
 if ((${#failed[@]})); then
