@@ -186,7 +186,14 @@ function Get-TaskSetting {
 # decide it. A log shorter than before is a new one, which keep-running.ps1
 # starts when the old one grows past 1 MB.
 function Invoke-BootTask([int]$seconds = 90) {
-  Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
+  # A run that survives the stop could log the start line itself. That says
+  # nothing about the logon type, so it ends setup rather than falling back.
+  Stop-ScheduledTask -TaskName 't3-sandbox'
+  $until = (Get-Date).AddSeconds(5)
+  while ((Get-ScheduledTask -TaskName 't3-sandbox').State -eq 'Running') {
+    if ((Get-Date) -gt $until) { throw 'The t3-sandbox task didn''t stop. End it in Task Scheduler, then run setup again.' }
+    Start-Sleep -Seconds 1
+  }
   $log = Join-Path $dir 'keep-running.log'
   $offset = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
   try { Start-ScheduledTask -TaskName 't3-sandbox' } catch { Write-Warning $_; return $false }
@@ -425,11 +432,14 @@ function Install-Sandbox {
       $password = Read-Host -AsSecureString "Windows password for $($me.Name), stored by Task Scheduler (empty: start the sandbox when you log in instead)"
       $plain = (New-Object System.Net.NetworkCredential '', $password).Password
       if ($plain) {
+        $registered = $false
         try {
           Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $action -Settings (Get-TaskSetting) `
             -Trigger (New-ScheduledTaskTrigger -AtStartup) -User $me.Name -Password $plain | Out-Null
-          $ok = Invoke-BootTask
+          $registered = $true
         } catch { Write-Warning $_ }
+        # Outside the try: a task that won't stop must end setup, not fall back.
+        if ($registered) { $ok = Invoke-BootTask }
       }
     }
     if (-not $ok -and $type -ne 'Interactive') {

@@ -15,8 +15,10 @@ $log = Join-Path $dir 'keep-running.log'
 
 # Assigned, not declared, so they replace the cmdlets without looking like
 # state-changing functions of this script.
-${function:Stop-ScheduledTask} = { }
+${function:Stop-ScheduledTask} = { & $script:onStop }
 ${function:Start-ScheduledTask} = { & $script:onStart }
+${function:Get-ScheduledTask} = { [pscustomobject]@{ State = $script:state } }
+$script:onStop = { $script:state = 'Ready' }
 function Add-Started { Add-Content $log "$(Get-Date -Format s) started t3-sandbox" }
 
 try {
@@ -42,6 +44,16 @@ try {
   Add-Content $log (('x' * 100) + "`n" + ('x' * 100))
   $script:onStart = { Remove-Item $log; Add-Started }
   Assert (Invoke-BootTask 3) 'a start line counts when the run started a new log'
+
+  # A run that doesn't stop could log the start line itself, so setup ends.
+  $script:state = 'Running'
+  $stops = [ordered]@{ 'whose stop fails' = { throw 'Access is denied.' }; 'that keeps running' = { } }
+  foreach ($case in $stops.Keys) {
+    $script:onStop = $stops[$case]
+    $threw = $false
+    try { Invoke-BootTask 3 | Out-Null } catch { $threw = $true }
+    Assert $threw "a task $case ends setup"
+  }
 } finally {
   Remove-Item -Recurse -Force $dir
 }

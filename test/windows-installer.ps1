@@ -84,17 +84,25 @@ Assert ((Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat) -eq $init) 'the run afte
 $config = Invoke-InDistro cat /home/agent/.config/t3-sandbox/config
 Assert (($config -match '^T3_SANDBOX_POOL_SIZE=40GiB$') -and ($config -match '^T3_SANDBOX_NAME=')) 'settings are added on a line of their own'
 
+# Setup stops the task before each start and stops on an error, so stopping
+# a task that isn't running must succeed.
+Stop-ScheduledTask -TaskName 't3-sandbox'
 Start-ScheduledTask -TaskName 't3-sandbox'
-# The task polls every minute, so stay-awake turns on within about one.
+# The task polls every minute, so stay-awake turns on within about one. The
+# distro already runs, as when setup restarts the task, so the first check
+# also restarts tailscaled, in case a sleep went unnoticed. The runner has no
+# sandbox, so only the attempt shows.
 $deadline = (Get-Date).AddMinutes(3)
 do {
   Start-Sleep -Seconds 10
   $requests = Invoke-Checked powercfg.exe /requests
   $system = ($requests -join "`n") -replace '(?s).*SYSTEM:\s*(.*?)\s*AWAYMODE:.*', '$1'
-} until ($system -match 'powershell' -or (Get-Date) -gt $deadline)
-Get-Content "$dir\keep-running.log"
+  $taskLog = Get-Content "$dir\keep-running.log" -ErrorAction SilentlyContinue
+} until (($system -match 'powershell' -and $taskLog -match 'restarted tailscaled') -or (Get-Date) -gt $deadline)
+$taskLog
 Assert ((Get-ScheduledTask -TaskName 't3-sandbox').State -eq 'Running') 'the boot task keeps running'
 Assert ($system -match 'powershell') 'the boot task keeps the PC awake'
+Assert ($taskLog -match 'restarted tailscaled') 'a boot task started while the distro runs restarts tailscaled'
 
 Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\uninstall.ps1" -Yes
 Assert (-not (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue)) 'uninstall removes the task'

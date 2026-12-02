@@ -159,9 +159,11 @@ couldn't get its TLS certificate and HTTPS failed. It recovered only after `syst
 sandbox. Manual sleep can still cause it, so the start-at-boot task also restarts tailscaled in the sandbox after
 Windows wakes. Its loop sleeps a minute at a time and doesn't run while Windows sleeps, so a gap of more than 3
 minutes between rounds means Windows slept. A sleep shorter than about 2 minutes leaves no such gap and goes
-unnoticed; gate 2 shows whether short sleeps break tailscaled too. That needs no second task on Windows' wake event, and a clock
-correction that looks like a gap costs one needless restart. WSL's clock can also drift after sleep, which breaks
-TLS until it resyncs; gate 2 shows whether that needs a fix too.
+unnoticed; gate 2 shows whether short sleeps break tailscaled too. That needs no second task on Windows' wake event,
+and a clock correction that looks like a gap costs one needless restart. A run of the task that finds the distro
+already running, as when setup restarts the task, restarts tailscaled after its first round too, since the run it
+replaced may not have noticed a sleep yet. WSL's clock can also drift after sleep, which breaks TLS until it resyncs;
+gate 2 shows whether that needs a fix too.
 
 ## VMs inside the sandbox
 

@@ -42,6 +42,10 @@ $systemRequired = [uint32]'0x00000001'
 
 if ((Test-Path $log) -and (Get-Item $log).Length -gt 1MB) { Remove-Item $log }
 
+# Setup restarts this task, maybe after a sleep the old run hadn't noticed
+# yet. A run that finds the distro running treats its first check as a wake.
+$wasRunning = @(& $wsl --list --running --quiet | ForEach-Object { $_.Trim() }) -contains 't3-sandbox'
+
 # At boot the WSL service may not take requests yet, so retry for a while.
 for ($try = 1; ; $try++) {
   & $wsl -d t3-sandbox -u root --exec true
@@ -52,7 +56,7 @@ for ($try = 1; ; $try++) {
 Add-LogLine 'started t3-sandbox'
 
 $awake = $false
-$last = [DateTime]::UtcNow
+$last = if ($wasRunning) { [DateTime]::MinValue } else { [DateTime]::UtcNow }
 while ($true) {
   Start-Sleep -Seconds $every
   # Nothing in this loop runs while Windows sleeps, so a gap far past the
