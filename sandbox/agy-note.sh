@@ -2,9 +2,10 @@
 # The sandbox note (provision.sh) for agy, as the agent user. agy combines
 # GEMINI.md with AGENTS.md in its home, and T3 runs it with a private home
 # that links in only those two files from ~/.gemini (not its rules folder).
+# Personal instructions go in AGENTS.md (agent-config puts them there), and
 # GEMINI.md becomes a link to the note. A GEMINI.md that's already there is
-# the user's (agent-config's, say) and stays untouched: agy has no imports,
-# so adding the note would mean editing it. Run by provision-user.sh and,
+# the user's and stays untouched: agy has no imports, so adding the note
+# would mean editing it. Run by provision-user.sh and,
 # after agent-config's install, by host/connect.sh. The note is optional, so
 # nothing here fails provisioning.
 # Usage: agy-note.sh [NOTE] (default: /etc/t3-sandbox/AGENTS.md)
