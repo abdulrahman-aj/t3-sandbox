@@ -1,0 +1,41 @@
+name: Windows
+
+# The Windows installer on GitHub's Windows runner, on PRs and pushes that
+# change it. It installs the latest published package, so changes elsewhere
+# don't affect it.
+on:
+  pull_request:
+    paths: [windows/**, test/windows-installer.ps1, .github/workflows/windows.yml]
+  push:
+    branches: [main]
+    paths: [windows/**, test/windows-installer.ps1, .github/workflows/windows.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        # Windows PowerShell 5.1, which `irm | iex` runs in for users.
+        shell: powershell
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # PSAvoidUsingWriteHost: the scripts talk to a person at a console.
+      # PSAvoidUsingPositionalParameters: the native-command wrappers take
+      # their command line in $args. PSReviewUnusedParameter: install.ps1's
+      # parameters are read inside its functions, which the rule misses.
+      - name: Lint
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
+          $exclude = 'PSAvoidUsingWriteHost', 'PSAvoidUsingPositionalParameters', 'PSReviewUnusedParameter'
+          $found = Get-ChildItem windows, test -Filter *.ps1 | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -ExcludeRule $exclude }
+          $found | Format-Table -AutoSize -Wrap ScriptName, Line, RuleName, Message
+          if ($found) { exit 1 }
+      - name: Install twice, start the boot task, uninstall
+        run: .\test\windows-installer.ps1

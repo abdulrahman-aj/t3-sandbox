@@ -1,0 +1,402 @@
+# Sets up t3-sandbox on Windows 11: WSL, a Debian distro that runs the Linux
+# package, a task that starts it at boot and keeps the PC awake, and a
+# t3-sandbox command. Design: docs/windows.md.
+#
+#   irm https://abdulrahman-aj.github.io/t3-sandbox/install.ps1 | iex
+#
+# Every step checks before it changes anything, so running it again repairs
+# and updates. It asks for one UAC approval, and if turning on Virtual Machine
+# Platform needs a restart, a one-time task resumes it at the next logon.
+[CmdletBinding()]
+param(
+  # Folder for the distro's disk, such as D:\WSL\t3-sandbox. Default: under
+  # %LOCALAPPDATA%\wsl. Read only when the distro is first installed.
+  [string]$Location,
+  # Set everything up, but ask nothing and start nothing: no sign-ins, no
+  # boot task start, no `t3-sandbox up`. For CI and testing.
+  [switch]$SetupOnly,
+  # Internal: the SID of the user who started setup, passed to the elevated
+  # copy, which then pauses before its window closes.
+  [string]$Owner
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue' # Windows PowerShell's progress bar slows downloads tenfold.
+
+$site = 'https://abdulrahman-aj.github.io/t3-sandbox'
+$files = 'install.ps1', 'uninstall.ps1', 'keep-running.ps1', 'distro-setup.sh', 't3-sandbox.cmd'
+$dir = Join-Path $env:LOCALAPPDATA 't3-sandbox'
+$distro = 't3-sandbox'
+$wsl = "$env:ProgramFiles\WSL\wsl.exe"
+# The WSL release this was tested with. Older ones are upgraded to it; newer
+# ones are left alone.
+$wslVersion = [version]'3.0.5'
+$wslMsi = 'https://github.com/microsoft/WSL/releases/download/3.0.5/wsl.3.0.5.0.x64.msi'
+$wslMsiSha256 = '2313EFC5873E3F8552F42E77F950FABD913C0289078FA89D2100F3421A525EAA'
+$env:WSL_UTF8 = '1'
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$me = [Security.Principal.WindowsIdentity]::GetCurrent()
+
+function Write-Step([string]$text) { Write-Host "==> $text" -ForegroundColor Cyan }
+
+# Native commands: fail on a non-zero exit. Under 'Stop', a native command's
+# stderr would end the script when output is redirected, as in CI, so these
+# relax it while the command runs. Plain functions, so `-d` and the like pass
+# through in $args instead of binding as parameters.
+function Invoke-Native {
+  $exe, $rest = $args
+  $ErrorActionPreference = 'Continue'
+  & $exe @rest
+  if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
+}
+
+# The same, with TEXT on the command's stdin.
+function Send-Native {
+  $text, $exe, $rest = $args
+  $ErrorActionPreference = 'Continue'
+  $text | & $exe @rest
+  if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
+}
+
+# Its output, or nothing if it fails.
+function Get-NativeOutput {
+  $exe, $rest = $args
+  $ErrorActionPreference = 'Continue'
+  $out = & $exe @rest 2>$null
+  if ($LASTEXITCODE -eq 0) { ($out -join "`n").Trim() }
+}
+
+function Test-Admin {
+  ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# The files this script uses go to $dir, so the elevated copy, the resume
+# task and the boot task can run them. From a checkout, they're the files
+# beside this script; from `irm | iex`, the same release's files on Pages.
+function Copy-SetupFile {
+  New-Item -ItemType Directory -Force (Join-Path $dir 'bin') | Out-Null
+  foreach ($file in $files) {
+    $target = Join-Path $dir $file
+    if ($PSCommandPath -and (Split-Path $PSCommandPath) -eq $dir) { continue }
+    if ($PSCommandPath) {
+      Copy-Item (Join-Path $PSScriptRoot $file) $target -Force
+    } else {
+      Invoke-WebRequest -UseBasicParsing "$site/windows/$file" -OutFile $target
+    }
+  }
+  Copy-Item (Join-Path $dir 't3-sandbox.cmd') (Join-Path $dir 'bin\t3-sandbox.cmd') -Force
+}
+
+function Get-Distro {
+  Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
+    Where-Object { $_.GetValue('DistributionName') -eq $distro }
+}
+
+function Get-RunningDistro {
+  if (Test-Path $wsl) { @((Get-NativeOutput $wsl --list --running --quiet) -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+}
+
+# A command in the distro, as `wsl.exe --exec`, with no shell in between.
+function Invoke-Distro { $user, $rest = $args; Invoke-Native $wsl -d $distro -u $user --exec @rest }
+function Get-DistroOutput { $user, $rest = $args; Get-NativeOutput $wsl -d $distro -u $user --exec @rest }
+
+function Merge-WslConfig([hashtable]$want) {
+  $path = Join-Path $env:USERPROFILE '.wslconfig'
+  $lines = [Collections.Generic.List[string]]::new()
+  if (Test-Path $path) { [IO.File]::ReadAllLines($path) | ForEach-Object { $lines.Add($_) } }
+  $changes = @()
+  foreach ($section in $want.Keys) {
+    foreach ($key in $want[$section].Keys) {
+      $value = $want[$section][$key]
+      # Find the section, then the key within it.
+      $start = -1; $end = $lines.Count; $at = -1
+      for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[(.+)\]\s*$') {
+          if ($start -ge 0) { $end = $i; break }
+          if ($Matches[1].Trim() -eq $section) { $start = $i }
+        } elseif ($start -ge 0 -and $lines[$i] -match "^\s*$key\s*=\s*(.*?)\s*$") {
+          $at = $i; $old = $Matches[1]
+        }
+      }
+      if ($at -ge 0) {
+        if ($old -eq $value) { continue }
+        $lines[$at] = "$key=$value"
+        $changes += "[$section] $key=$value (was $old)"
+      } else {
+        if ($start -lt 0) { $lines.Add("[$section]"); $start = $lines.Count - 1; $end = $lines.Count }
+        # After the section's last setting, not the blank lines before the next.
+        while ($end - 1 -gt $start -and -not $lines[$end - 1].Trim()) { $end-- }
+        $lines.Insert($end, "$key=$value")
+        $changes += "[$section] $key=$value"
+      }
+    }
+  }
+  if ($changes) {
+    [IO.File]::WriteAllLines($path, $lines, (New-Object System.Text.UTF8Encoding $false))
+    $changes | ForEach-Object { Write-Host "    $path`: $_" }
+  }
+  return [bool]$changes
+}
+
+# Adds $dir\bin to the user's PATH, keeping the registry value's type so
+# entries such as %USERPROFILE%\bin still expand, then tells Explorer, so new
+# terminals see it.
+function Add-ToPath([string]$folder) {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+  $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+  if (($path -split ';') -contains $folder) { return }
+  $key.SetValue('Path', ((@($path -split ';') + $folder | Where-Object { $_ }) -join ';'), 'ExpandString')
+  Add-Type -Namespace T3Sandbox -Name Env -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint msg, System.UIntPtr wParam, string lParam, uint flags, uint timeout, out System.UIntPtr result);
+'@
+  $result = [UIntPtr]::Zero
+  [void][T3Sandbox.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+  Write-Host "    added $folder to your PATH"
+}
+
+# Prompts only when a person is there to answer.
+function Read-Answer([string]$prompt) {
+  if ($SetupOnly) { return '' }
+  Read-Host $prompt
+}
+
+# Sets $script:exitCode to 3010 when Windows must restart. Not a return
+# value: capturing the function's output would take the terminal away from
+# the native commands it runs, such as the sign-in prompts.
+function Install-Sandbox {
+  if ([Environment]::OSVersion.Version.Build -lt 22000) {
+    throw 't3-sandbox needs Windows 11: WSL''s nestedVirtualization and vmIdleTimeout settings work only there.'
+  }
+
+  # Not elevated: fetch the files and relaunch elevated, once.
+  if (-not (Test-Admin)) {
+    Copy-SetupFile
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$dir\install.ps1`"", '-Owner', $me.User.Value)
+    if ($Location) { $argList += '-Location', "`"$Location`"" }
+    if ($SetupOnly) { $argList += '-SetupOnly' }
+    Write-Host 'Setup continues in a new window, after you approve the Windows prompt.'
+    $script:exitCode = (Start-Process powershell.exe -Verb RunAs -ArgumentList $argList -Wait -PassThru).ExitCode
+    return
+  }
+
+  # Elevated from here: a relaunch, the resume task, or a direct run.
+  # WSL distros belong to one Windows user, so setup must run as the user who
+  # started it, not an admin account that approved the prompt.
+  if ($Owner -and $Owner -ne $me.User.Value) {
+    throw 'The Windows prompt was approved with another account. Run setup from an account that is an administrator.'
+  }
+  if (-not $Owner) { Copy-SetupFile }
+  Unregister-ScheduledTask -TaskName 't3-sandbox-resume' -Confirm:$false -ErrorAction SilentlyContinue
+
+  Write-Step 'Checking this PC'
+  if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw "t3-sandbox needs an x64 PC; this is $env:PROCESSOR_ARCHITECTURE." }
+  $cs = Get-CimInstance Win32_ComputerSystem
+  $ramGiB = [math]::Round($cs.TotalPhysicalMemory / 1GB)
+  if ($ramGiB -lt 16) { throw "t3-sandbox needs at least 16 GiB of RAM; this PC has $ramGiB GiB." }
+  # With the hypervisor running, Windows reports firmware virtualization as off.
+  $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+  if (-not ($cs.HypervisorPresent -or $cpu.VirtualizationFirmwareEnabled)) {
+    throw 'Virtualization is off in the firmware. Turn on Intel VT-x or AMD-V (SVM) in the BIOS/UEFI settings, then run setup again.'
+  }
+  $drive = if ($Location) { Split-Path -Qualifier $Location } else { $env:SystemDrive }
+  $freeGiB = [math]::Floor((Get-PSDrive $drive.TrimEnd(':')).Free / 1GB)
+  if (-not (Get-Distro) -and $freeGiB -lt 20) { throw "t3-sandbox needs at least 20 GiB free on $drive; it has $freeGiB GiB." }
+
+  # A dual-boot PC's clock can be hours off after Linux set it (Linux keeps
+  # the hardware clock in UTC, Windows in local time), and on manual start
+  # the time service may never correct it. A wrong clock makes apt reject
+  # Debian's signed indexes and breaks TLS in the sandbox.
+  Write-Step 'Syncing the clock'
+  if ((Get-Service w32time).StartType -ne 'Automatic') { Set-Service w32time -StartupType Automatic }
+  Start-Service w32time
+  $synced = $false
+  for ($i = 0; $i -lt 3 -and -not $synced; $i++) {
+    $synced = $null -ne (Get-NativeOutput w32tm.exe /resync /force)
+    if (-not $synced) { Start-Sleep -Seconds 3 }
+  }
+  if (-not $synced) { Write-Warning 'Couldn''t sync the clock with time.windows.com. If downloads fail with certificate errors, check the time.' }
+
+  # The MSI, not `wsl --install`, which does nothing when run without a
+  # desktop session, or the Store, which may need a sign-in.
+  Write-Step 'Checking WSL'
+  $installed = if (Test-Path $wsl) { [version](Get-Item $wsl).VersionInfo.ProductVersion } else { $null }
+  if (-not $installed -or $installed -lt $wslVersion) {
+    Write-Host "    installing WSL $wslVersion"
+    $msi = Join-Path $env:TEMP 'wsl.x64.msi'
+    Invoke-WebRequest -UseBasicParsing $wslMsi -OutFile $msi
+    if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $wslMsiSha256) { Remove-Item $msi; throw "The WSL download doesn't match its checksum." }
+    $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
+    Remove-Item $msi
+    if ($p.ExitCode -notin 0, 3010) { throw "Installing WSL failed with exit code $($p.ExitCode)." }
+  }
+
+  # WSL 2 runs on Virtual Machine Platform, off on a clean Windows 11. It
+  # makes the hypervisor start with Windows, hence the restart.
+  $vmp = (Get-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform).State
+  if ($vmp -eq 'Disabled') {
+    Write-Step 'Turning on Virtual Machine Platform'
+    $p = Start-Process dism.exe -ArgumentList '/online /enable-feature /featurename:VirtualMachinePlatform /all /norestart /quiet' -Wait -PassThru -NoNewWindow
+    if ($p.ExitCode -notin 0, 3010) { throw "Turning on Virtual Machine Platform failed with exit code $($p.ExitCode)." }
+    $vmp = (Get-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform).State
+  }
+  if ($vmp -ne 'Enabled') {
+    # Runs elevated at the next logon with no prompt, because an admin
+    # registered it. It deletes itself first thing.
+    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$dir\install.ps1`" -Owner $($me.User.Value)"
+    if ($Location) { $argList += " -Location `"$Location`"" }
+    if ($SetupOnly) { $argList += ' -SetupOnly' }
+    Register-ScheduledTask -TaskName 't3-sandbox-resume' -Force `
+      -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argList) `
+      -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me.Name) `
+      -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Highest) | Out-Null
+    Write-Host ''
+    Write-Host 'Windows needs to restart to finish turning on Virtual Machine Platform.'
+    Write-Host 'Setup continues by itself after you log back in.'
+    if ((Read-Answer 'Restart now? [y/N]') -match '^[yY]') { Restart-Computer -Force }
+    $script:exitCode = 3010
+    return
+  }
+  if (-not $cs.HypervisorPresent) {
+    throw 'Virtual Machine Platform is on, but the hypervisor isn''t running. If `bcdedit` shows hypervisorlaunchtype Off, set it to Auto and restart.'
+  }
+
+  # Global to every distro. memory: WSL's default of half the RAM leaves the
+  # sandbox less than its 16 GiB limit on a 32 GiB PC. The rest keep the
+  # sandbox running with nothing attached and let it run KVM.
+  Write-Step 'Checking .wslconfig'
+  $memory = [math]::Max([math]::Floor($ramGiB / 2), $ramGiB - 8)
+  $wslconfigChanged = Merge-WslConfig @{
+    wsl2    = [ordered]@{ memory = "${memory}GB"; nestedVirtualization = 'true'; vmIdleTimeout = '-1' }
+    general = [ordered]@{ instanceIdleTimeout = '-1' }
+  }
+  # Applying it needs `wsl --shutdown`, which would stop the user's other
+  # distros too, so that's left to them or the next restart.
+  if ($wslconfigChanged -and (Get-RunningDistro)) {
+    Write-Warning 'WSL is running, so these settings apply after the next Windows restart or `wsl --shutdown` (which stops every distro).'
+  }
+
+  if (-not (Get-Distro)) {
+    Write-Step "Installing Debian as the $distro distro"
+    $installArgs = @('--install', '--distribution', 'Debian', '--name', $distro, '--no-launch', '--web-download')
+    if ($Location) { $installArgs += '--location', $Location }
+    Invoke-Native $wsl @installArgs
+  }
+
+  Write-Step 'Setting up the distro'
+  # Copied in, since automount is off; /var/tmp because /tmp is a tmpfs that
+  # goes if the distro stops between the two calls. tr drops the CRs that
+  # piping adds and that a Windows checkout may have.
+  Send-Native (Get-Content -Raw (Join-Path $dir 'distro-setup.sh')) `
+    $wsl -d $distro -u root --exec sh -c "tr -d '\r' > /var/tmp/t3-sandbox-setup.sh"
+  $computer = $env:COMPUTERNAME.ToLower()
+  $code = 0
+  try { Invoke-Distro root bash /var/tmp/t3-sandbox-setup.sh $computer } catch { $code = $LASTEXITCODE }
+  if ($code -notin 0, 100) { throw "Setting up the distro failed with exit code $code." }
+  if ($code -eq 100) {
+    # systemd and the default user take effect only when the distro starts.
+    Write-Host "    restarting $distro for its new wsl.conf"
+    Invoke-Native $wsl --terminate $distro
+  }
+
+  # As on a Linux host, `up` copies the distro's Git identity and GitHub
+  # login into the sandbox. Copied from Windows when it has them; otherwise
+  # asked for once.
+  Write-Step 'Checking your Git identity and GitHub login'
+  $hasGit = [bool](Get-Command git -ErrorAction SilentlyContinue)
+  foreach ($key in 'user.name', 'user.email') {
+    $value = if ($hasGit) { Get-NativeOutput git config --global $key } else { '' }
+    $current = Get-DistroOutput agent git config --global $key
+    if (-not $value -and -not $current) { $value = Read-Answer "Git $key for commits from the sandbox" }
+    if ($value -and $value -ne $current) { Invoke-Distro agent git config --global $key $value }
+  }
+  $token = if (Get-Command gh -ErrorAction SilentlyContinue) { Get-NativeOutput gh auth token } else { '' }
+  if ($token) {
+    Send-Native $token $wsl -d $distro -u agent --exec gh auth login --hostname github.com --with-token
+    Invoke-Distro agent gh auth setup-git
+  } elseif (-not $SetupOnly -and $null -eq (Get-DistroOutput agent gh auth token)) {
+    Write-Host '    Windows has no GitHub login to copy. Sign in with the code below:'
+    Invoke-Distro agent gh auth login --hostname github.com --git-protocol https --web
+  }
+
+  Write-Step 'Adding the t3-sandbox command'
+  Add-ToPath (Join-Path $dir 'bin')
+
+  Write-Step 'Checking the start-at-boot task'
+  $fresh = $false
+  if (-not (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue)) {
+    # A task that runs before anyone logs in. S4U needs no password and works
+    # with PIN-only accounts; it lacks network credentials, which the
+    # sandbox doesn't use. No time limit: the task runs until shutdown, and
+    # Task Scheduler stops tasks after 3 days by default.
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
+      -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dir\keep-running.ps1`""
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
+      -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName 't3-sandbox' -Action $action -Settings $settings `
+      -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+      -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType S4U -RunLevel Limited) | Out-Null
+    $fresh = $true
+  }
+  if (-not $SetupOnly -and (Get-ScheduledTask -TaskName 't3-sandbox').State -ne 'Running') {
+    $log = Join-Path $dir 'keep-running.log'
+    $since = Get-Date
+    Start-ScheduledTask -TaskName 't3-sandbox'
+    $started = {
+      $deadline = (Get-Date).AddSeconds(60)
+      while ((Get-Date) -lt $deadline) {
+        $line = if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match '^(\S+) started t3-sandbox$' } | Select-Object -Last 1 }
+        if ($line -and [datetime]($line -split ' ')[0] -ge $since.AddSeconds(-1)) { return $true }
+        if ((Get-ScheduledTask -TaskName 't3-sandbox').State -ne 'Running') { return $false }
+        Start-Sleep -Seconds 2
+      }
+      return $false
+    }
+    if ($fresh -and -not (& $started)) {
+      # The fallbacks docs/windows.md lists: a stored password, then at logon.
+      Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
+      Write-Warning 'The start-at-boot task couldn''t start WSL without a password.'
+      $password = Read-Host -AsSecureString "Windows password for $($me.Name), stored by Task Scheduler (empty: start the sandbox when you log in instead)"
+      $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($password))
+      $task = Get-ScheduledTask -TaskName 't3-sandbox'
+      $ok = $false
+      if ($plain) {
+        try {
+          Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $task.Actions -Settings $task.Settings `
+            -Trigger $task.Triggers -User $me.Name -Password $plain | Out-Null
+          $since = Get-Date
+          Start-ScheduledTask -TaskName 't3-sandbox'
+          $ok = & $started
+        } catch { Write-Warning $_ }
+      }
+      if (-not $ok) {
+        Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
+        Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $task.Actions -Settings $task.Settings `
+          -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me.Name) `
+          -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Limited) | Out-Null
+        Start-ScheduledTask -TaskName 't3-sandbox'
+        Write-Warning 'The sandbox will start when you log in, not at boot.'
+      }
+    }
+  }
+
+  if (-not $SetupOnly) {
+    Write-Step 'Running t3-sandbox up'
+    Invoke-Distro agent t3-sandbox up
+    Write-Host ''
+    Write-Host 'Done. In a new terminal, `t3-sandbox` works as on Linux: shell, doctor, limits, pair, snapshot.'
+  }
+}
+
+$exitCode = 0
+try {
+  Install-Sandbox
+} catch {
+  Write-Host ''
+  Write-Host "Setup stopped: $_" -ForegroundColor Red
+  Write-Host 'Fix that and run setup again; it picks up where it stopped.'
+  $exitCode = 1
+}
+# The elevated copy runs in a window of its own, which would close at once.
+if ($Owner) { Read-Host 'Press Enter to close' | Out-Null }
+# From `irm | iex`, exit would close the user's PowerShell.
+if ($PSCommandPath) { exit $exitCode }

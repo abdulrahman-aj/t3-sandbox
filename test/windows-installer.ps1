@@ -1,0 +1,69 @@
+# Tests windows/install.ps1 on a Windows machine where it may change things,
+# such as a CI runner: runs it twice with -SetupOnly and checks that the
+# second run changes nothing, starts the boot task and checks it keeps the PC
+# awake, then uninstalls. Run elevated. A GitHub runner has no nested KVM and
+# no Tailscale login, so `t3-sandbox up` isn't run.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$dir = Join-Path $env:LOCALAPPDATA 't3-sandbox'
+$wsl = "$env:ProgramFiles\WSL\wsl.exe"
+$env:WSL_UTF8 = '1'
+
+function Invoke-Checked {
+  $exe, $rest = $args
+  $ErrorActionPreference = 'Continue'
+  & $exe @rest
+  if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
+}
+function Invoke-Install { Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\windows\install.ps1" -SetupOnly }
+function Invoke-InDistro { Invoke-Checked $wsl -d t3-sandbox -u root --exec @args }
+function Assert([bool]$ok, [string]$what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
+
+# Everything a re-run could change, including when the distro's systemd
+# started, which a needless restart of the distro would move.
+function Get-State {
+  [ordered]@{
+    distro    = (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
+        Where-Object { $_.GetValue('DistributionName') -eq 't3-sandbox' }).PSChildName
+    wslconfig = Get-Content -Raw "$env:USERPROFILE\.wslconfig"
+    path      = [Environment]::GetEnvironmentVariable('Path', 'User')
+    task      = (Export-ScheduledTask -TaskName 't3-sandbox') -replace '<Date>.*</Date>', ''
+    files     = Get-ChildItem -Recurse -File $dir | Get-FileHash | ForEach-Object { "$($_.Path) $($_.Hash)" }
+    systemd   = Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat
+    distroCfg = Invoke-InDistro sh -c 'cat /etc/wsl.conf /home/agent/.config/t3-sandbox/config; dpkg-query -W t3-sandbox'
+  } | ConvertTo-Json
+}
+
+Invoke-Install
+Assert ((Invoke-InDistro cat /proc/1/comm) -eq 'systemd') 'systemd runs the distro'
+Assert ((Invoke-Checked $wsl -d t3-sandbox --exec id -un) -eq 'agent') 'agent is the default user'
+Assert ((Invoke-InDistro cat /sys/class/net/eth0/mtu) -eq '1340') 'eth0 MTU is 1340'
+Assert ((Invoke-InDistro cat /home/agent/.config/t3-sandbox/config) -match "^T3_SANDBOX_NAME=$($env:COMPUTERNAME.ToLower())-win-sandbox$") 'the config names the sandbox'
+Assert ((Invoke-Checked "$dir\bin\t3-sandbox.cmd" version) -match '^t3-sandbox ') 'the t3-sandbox command reaches the distro'
+
+$before = Get-State
+Invoke-Install
+$after = Get-State
+if ($before -ne $after) {
+  Write-Host "before: $before"
+  Write-Host "after: $after"
+}
+Assert ($before -eq $after) 'a second run changes nothing'
+
+Start-ScheduledTask -TaskName 't3-sandbox'
+# The task polls every minute, so stay-awake turns on within about one.
+$deadline = (Get-Date).AddMinutes(3)
+do {
+  Start-Sleep -Seconds 10
+  $requests = Invoke-Checked powercfg.exe /requests
+  $system = ($requests -join "`n") -replace '(?s).*SYSTEM:\s*(.*?)\s*AWAYMODE:.*', '$1'
+} until ($system -match 'powershell' -or (Get-Date) -gt $deadline)
+Get-Content "$dir\keep-running.log"
+Assert ((Get-ScheduledTask -TaskName 't3-sandbox').State -eq 'Running') 'the boot task keeps running'
+Assert ($system -match 'powershell') 'the boot task keeps the PC awake'
+
+Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\uninstall.ps1" -Yes
+Assert (-not (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue)) 'uninstall removes the task'
+Assert (-not ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' -contains "$dir\bin")) 'uninstall removes the command from PATH'
+Assert (-not (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
+      Where-Object { $_.GetValue('DistributionName') -eq 't3-sandbox' })) 'uninstall removes the distro'
