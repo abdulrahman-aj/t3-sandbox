@@ -129,6 +129,67 @@ in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 in_vm t3-sandbox version
+# Limits apply live: the sandbox's init keeps its PID while its cgroup
+# changes, and Incus brings them back after a restart.
+limits() { in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox limits "$@"; }
+cg() { in_vm incus exec test-sandbox -- cat "/sys/fs/cgroup/$1"; }
+# Polls: Incus applies a CPU count through its scheduler, after the change returns.
+cpus_are() {
+  for _ in $(seq 30); do
+    [[ $(in_vm incus exec test-sandbox -- nproc) == "$1" ]] && return
+    sleep 1
+  done
+  return 1
+}
+pid() { in_vm incus list test-sandbox --format csv --columns p; }
+host_cpus=$(in_vm nproc)
+# The defaults: 16 GiB, every CPU, and cpu.weight 1 (low priority).
+[[ $(cg memory.max) == 17179869184 && $(cg cpu.weight) == 1 ]]
+cpus_are "$host_cpus"
+init=$(pid)
+limits memory=4GiB cpus=2 priority=normal
+[[ $(cg memory.max) == 4294967296 && $(cg cpu.weight) == 100 ]]
+cpus_are 2
+[[ $(pid) == "$init" ]]
+for bad in memory=4 memory=lots cpus=0 "cpus=$((host_cpus + 1))" priority=high disk=1GiB; do
+  if limits "$bad" 2>/dev/null; then echo "accepted $bad" >&2; exit 1; fi
+done
+# 2 GiB in tmpfs, which the kernel can't reclaim, so a 1 GiB limit is refused.
+in_vm incus exec test-sandbox -- sh -c 'head -c 2G /dev/zero >/dev/shm/fill'
+if limits memory=1GiB; then echo "accepted a limit below use" >&2; exit 1; fi
+in_vm incus exec test-sandbox -- rm /dev/shm/fill
+[[ $(cg memory.max) == 4294967296 && $(pid) == "$init" ]]
+in_vm incus restart test-sandbox
+# Boot work would skew the CPU measurement below.
+in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
+in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+[[ $(cg memory.max) == 4294967296 && $(cg cpu.weight) == 100 ]]
+cpus_are 2
+# reset drops the overrides and applies the settings as they are now, also
+# to a sandbox from 0.1.2, which had its memory limit on the profile.
+in_vm incus profile set t3-sandbox limits.memory=16GiB
+in_vm incus config unset test-sandbox limits.memory
+in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_MEMORY=6GiB t3-sandbox limits reset
+[[ $(cg memory.max) == 6442450944 && $(cg cpu.weight) == 1 ]]
+cpus_are "$host_cpus"
+in_vm incus profile unset t3-sandbox limits.memory
+limits reset
+[[ $(cg memory.max) == 17179869184 ]]
+limits
+in_vm bash /root/t3-sandbox/test/cpu-priority.sh test-sandbox
+# Upgrading from 0.1.2, `up` gives every instance that inherits the memory
+# limit from the shared profile its own copy before removing it there, and
+# keeps overrides.
+in_vm incus profile set t3-sandbox limits.memory=16GiB
+in_vm incus config unset test-sandbox limits.memory
+in_vm sh -c 'incus create images:ubuntu/26.04 legacy --profile default --profile t3-sandbox </dev/null'
+limits cpus=2
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+[[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
+[[ $(cg memory.max) == 17179869184 ]]
+cpus_are 2
+limits reset
+in_vm incus delete legacy
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null

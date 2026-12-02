@@ -97,6 +97,9 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_POOL_SIZE` | `100GiB` | The most host disk the sandbox and its snapshots can take; read by the first `up` and by `migrate-storage` |
 | `T3_SANDBOX_IMAGE` | `images:ubuntu/26.04` | The sandbox's image |
 | `T3_SANDBOX_VMS` | unset | `1` lets agents run VMs in the sandbox (see [VMs in the sandbox](#vms-in-the-sandbox)) |
+| `T3_SANDBOX_MEMORY` | `16GiB` | The sandbox's memory limit (see [Limits](#limits)) |
+| `T3_SANDBOX_CPUS` | `all` | How many of the host's CPUs the sandbox may use |
+| `T3_SANDBOX_CPU_PRIORITY` | `low` | `low` lets the host's own programs take the CPU first; `normal` shares it evenly |
 
 The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
 `/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on
@@ -129,6 +132,7 @@ stopped.
 | `t3-sandbox snapshot [name]` | Snapshot before something risky |
 | `t3-sandbox restore` | List snapshots, including the daily ones |
 | `t3-sandbox restore name` | Roll the whole sandbox back |
+| `t3-sandbox limits` | Show the memory, CPU and priority limits and what the sandbox uses now, or change them (see [Limits](#limits)) |
 | `t3-sandbox destroy` | Delete the sandbox and its snapshots, logging its tailnet device out first |
 | `t3-sandbox uninstall` | Destroy the sandbox, then remove Incus and its data from the host |
 
@@ -145,6 +149,52 @@ since, and that counts toward the storage limit. A full sandbox can't be snapsho
 snapshot's config into the sandbox's disk. If it runs out of space, `t3-sandbox restore` lists the snapshots and
 `incus snapshot delete <sandbox> <snapshot>` frees what one holds.
 
+### Limits
+
+`t3-sandbox limits` changes how much of the host the sandbox may use while it runs, such as before you start a
+game. Nothing restarts, and the change stays through restarts and reboots.
+
+```sh
+t3-sandbox limits memory=8GiB cpus=4   # change
+t3-sandbox limits reset                # back to your settings
+t3-sandbox limits                      # show limits and current use
+```
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `memory` | A size such as `8GiB` or `512MiB` | `16GiB` |
+| `cpus` | A number up to the host's CPU count, or `all` | `all` |
+| `priority` | `low` or `normal` | `low` |
+
+Each limit comes from the first of these that sets it:
+
+1. `t3-sandbox limits KEY=VALUE`. Incus stores it on the sandbox, and `up` leaves it alone. `t3-sandbox limits
+   reset` removes it, and so does asking for the setting's own value.
+2. The settings `T3_SANDBOX_MEMORY`, `T3_SANDBOX_CPUS` and `T3_SANDBOX_CPU_PRIORITY`. `up` and every change with
+   `t3-sandbox limits` apply them, so after you edit the config file, `t3-sandbox limits reset` applies it without
+   a full `up`.
+3. The defaults above.
+
+`t3-sandbox limits` and `t3-sandbox doctor` print each limit in effect, its setting and the sandbox's use. A `*`
+marks a limit set with `t3-sandbox limits`, and a `!` marks a setting that changed since it was applied.
+
+The memory limit is a ceiling, not a reservation: memory the sandbox doesn't use stays with the host. A limit
+below the sandbox's use makes the kernel drop the sandbox's file cache. Below what its processes hold, the kernel
+would kill processes in the sandbox, maybe T3 or an agent, until the rest fits. So `t3-sandbox limits` refuses
+such a limit and says how much the sandbox needs; stop some work in the sandbox first or pick a bigger value.
+
+`cpus=4` pins the sandbox to 4 of the host's CPUs, and `nproc` in the sandbox says 4, so builds size themselves
+to it.
+
+Low priority gives the sandbox's cgroup a CPU weight of 1 against the 100 that the host's own programs get,
+like `nice 19` for the whole sandbox. When both want the CPU, the host gets about 99% of it. When the host is
+idle, the sandbox gets all of it. The host test measures both on every distro. Incus's own `limits.cpu.priority`
+can't do this: on cgroup v2 it lowers the weight only to 90. The sandbox uses `limits.cpu.allowance=1%`, which
+sets the weight to 1.
+
+These limits are for Linux hosts. On Windows, WSL's VM will have its own memory and CPU limit, separate from
+these.
+
 ## What's inside
 
 Ubuntu 26.04 rather than NixOS, because agents with root expect `apt install` and prebuilt binaries to work. Nix is
@@ -158,8 +208,8 @@ declare once it accepts the flake's config, and mise trusts project configs unde
 (`t3-sandbox shell`, `incus exec`, SSH, T3 and its agents) gets the same PATH, defined in `sandbox/path.sh`; `sudo`
 keeps Ubuntu's own.
 
-Memory is capped at 16 GiB but not reserved: the container uses only what its processes use. Deferred decisions
-are in [TODO.md](TODO.md).
+Memory, CPUs and CPU priority have [limits](#limits) you can change. Deferred decisions are in
+[TODO.md](TODO.md).
 
 ### VMs in the sandbox
 

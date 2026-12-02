@@ -6,15 +6,40 @@ set -euo pipefail
 # config from a non-terminal stdin, so an agent's open pipe would stall them.
 exec </dev/null
 
-name=${1:?usage: create.sh NAME IMAGE}
-image=${2:?usage: create.sh NAME IMAGE}
+name=${1:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY]}
+image=${2:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY]}
 repo=$(cd "$(dirname "$0")/.." && pwd)
+settings=("${3-}" "${4-}" "${5-}")
 
 incus profile show t3-sandbox >/dev/null 2>&1 || incus profile create t3-sandbox
+limits() { bash "$repo/host/limits.sh" "$name" "${settings[@]}" sync; }
+# Before the profile edit, so an invalid setting stops `up` before it changes
+# anything.
+if incus info "$name" >/dev/null 2>&1; then limits; fi
+# 0.1.2 and older put the memory limit on this profile, which is shared by
+# name, and the edit below removes it. So every instance still inheriting it,
+# this sandbox or another one, first gets the same limit of its own.
+cap=$(incus profile get t3-sandbox limits.memory)
+if [[ -n $cap ]]; then
+  # used_by lists /1.0/instances/NAME, with ?project=P outside the default,
+  # and may list snapshots, which keep their own config. Standalone
+  # assignments, so a failed query stops the script before the edit instead
+  # of reading as no instances or no limit.
+  users=$(incus profile show t3-sandbox | sed -n 's|.*/1\.0/instances/||p')
+  for user in $users; do
+    [[ $user != */snapshots/* ]] || continue
+    inst=${user%%\?*} project=default
+    [[ $user != *project=* ]] || project=${user##*project=}
+    own=$(incus config get --project "$project" "$inst" limits.memory)
+    [[ -n $own ]] || incus config set --project "$project" "$inst" limits.memory="$cap"
+  done
+fi
 incus profile edit t3-sandbox <"$repo/host/profile.yaml"
 
 if ! incus info "$name" >/dev/null 2>&1; then
-  incus launch "$image" "$name" --profile default --profile t3-sandbox
+  # Created stopped, so it starts with its limits.
+  incus create "$image" "$name" --profile default --profile t3-sandbox
+  limits
 fi
 # Re-provisioning a stopped sandbox needs it running.
 # CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.
