@@ -17,7 +17,10 @@ sudo udevadm trigger --name-match=kvm
 debs=$HOME/.cache/ci-apt
 mkdir -p "$debs/partial"
 sudo apt-get update -q
-sudo apt-get install -yq -o Dir::Cache::archives="$debs" incus qemu-system-x86 ovmf
+install() { sudo apt-get install -yq -o Dir::Cache::archives="$debs" incus qemu-system-x86 ovmf; }
+# apt trusts a cached deb whose size matches, so a damaged one fails dpkg on
+# every run that restores it. Retrying once with an empty cache downloads afresh.
+install || { sudo rm -f "$debs"/*.deb; install; }
 sudo apt-get autoclean -q -o Dir::Cache::archives="$debs"
 # apt's lock file is root-only, which the cache upload can't read.
 sudo rm -rf "$debs/lock" "$debs/partial"
