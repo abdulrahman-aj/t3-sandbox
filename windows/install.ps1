@@ -356,7 +356,7 @@ function Install-Sandbox {
       Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
       Write-Warning 'The start-at-boot task couldn''t start WSL without a password.'
       $password = Read-Host -AsSecureString "Windows password for $($me.Name), stored by Task Scheduler (empty: start the sandbox when you log in instead)"
-      $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($password))
+      $plain = (New-Object System.Net.NetworkCredential '', $password).Password
       $task = Get-ScheduledTask -TaskName 't3-sandbox'
       $ok = $false
       if ($plain) {
