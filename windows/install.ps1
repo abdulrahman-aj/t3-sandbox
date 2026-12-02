@@ -189,16 +189,22 @@ function Test-TaskStarted([datetime]$since) {
 # distro. keep-running.ps1 starts it at once when WSL works and keeps
 # retrying when it doesn't, so that long without success means it can't.
 # Starting is asynchronous: the task may still be Ready or Queued at first,
-# so only a run that began and then ended counts as failing early.
+# so only a run that began and then ended counts as failing early. A run
+# began when LastRunTime moved off the earlier run's: compared with the
+# clock instead, an earlier run that ended just before this start would
+# count. A run in the same second as the earlier one doesn't move it, and is
+# waited for to the end. The log's start line can likewise come from a run
+# stopped just before this start; it still shows WSL starts from a task.
 function Invoke-BootTask {
   Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
-  $since = (Get-Date).AddSeconds(-1)
+  $earlier = (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime
+  $since = Get-Date
   try { Start-ScheduledTask -TaskName 't3-sandbox' } catch { Write-Warning $_; return $false }
   $deadline = $since.AddSeconds(90)
   while ((Get-Date) -lt $deadline) {
     if (Test-TaskStarted $since) { return $true }
     $state = (Get-ScheduledTask -TaskName 't3-sandbox').State
-    $ran = (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime -ge $since
+    $ran = (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime -ne $earlier
     if ($ran -and $state -notin 'Running', 'Queued') { return $false }
     Start-Sleep -Seconds 2
   }
@@ -337,7 +343,9 @@ function Install-Sandbox {
   }
   # Applying it needs `wsl --shutdown`, which would stop the user's other
   # distros too, so that's left to them or the next restart.
-  if ($wslconfigChanged -and @(Get-RunningDistro).Count) {
+  # Not @(...): that would wrap an empty list in one more. Unknown ($null)
+  # counts 0, which skips only the warning.
+  if ($wslconfigChanged -and (Get-RunningDistro).Count) {
     Write-Warning 'WSL is running, so these settings apply after the next Windows restart or `wsl --shutdown` (which stops every distro).'
   }
 
