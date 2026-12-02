@@ -53,12 +53,14 @@ function Invoke-Native {
   if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
 }
 
-# The same, with TEXT on the command's stdin.
-function Send-Native {
-  $text = $args[0]; $exe = $args[1]; $rest = @($args | Select-Object -Skip 2)
+# Pipes TEXT to a shell COMMAND in the distro as USER. Windows PowerShell
+# ends the text with CRLF, and starts it with a UTF-8 BOM when the console's
+# input code page is UTF-8 (as on GitHub's runner, or with Windows' UTF-8
+# setting), so the shell strips both first.
+function Send-Distro([string]$text, [string]$user, [string]$command) {
   $ErrorActionPreference = 'Continue'
-  $text | & $exe @rest
-  if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
+  $text | & $wsl -d $distro -u $user --exec sh -c "sed '1s/^\xef\xbb\xbf//' | tr -d '\r' | $command"
+  if ($LASTEXITCODE -ne 0) { throw "$command in $distro failed with exit code $LASTEXITCODE" }
 }
 
 # Its output, or nothing if it fails.
@@ -348,10 +350,9 @@ function Install-Sandbox {
 
   Write-Step 'Setting up the distro'
   # Copied in, since automount is off; /var/tmp because /tmp is a tmpfs that
-  # goes if the distro stops between the two calls. tr drops the CRs that
-  # piping adds and that a Windows checkout may have.
-  Send-Native (Get-Content -Raw (Join-Path $dir 'distro-setup.sh')) `
-    $wsl -d $distro -u root --exec sh -c "tr -d '\r' > /var/tmp/t3-sandbox-setup.sh"
+  # goes if the distro stops between the two calls. Dropping CRs also undoes
+  # a Windows checkout's line endings.
+  Send-Distro (Get-Content -Raw (Join-Path $dir 'distro-setup.sh')) root 'cat > /var/tmp/t3-sandbox-setup.sh'
   $computer = $env:COMPUTERNAME.ToLower()
   $code = 0
   try { Invoke-Distro root bash /var/tmp/t3-sandbox-setup.sh $computer } catch { $code = $LASTEXITCODE }
@@ -379,7 +380,7 @@ function Install-Sandbox {
     # gh in the distro checks the token's scopes, and may refuse one that
     # Windows' gh accepts, such as a GH_TOKEN without read:org.
     try {
-      Send-Native $token $wsl -d $distro -u agent --exec gh auth login --hostname github.com --with-token
+      Send-Distro $token agent 'gh auth login --hostname github.com --with-token'
       Invoke-Distro agent gh auth setup-git
       $copied = $true
     } catch { Write-Warning "The distro's gh refused Windows' GitHub login: $_" }
