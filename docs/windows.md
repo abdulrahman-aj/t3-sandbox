@@ -153,14 +153,23 @@ minute, so the change needs no `up`. On the spike machine, `powercfg /requests` 
 under SYSTEM while it ran, and the request went away when it stopped. The task logs what it does to
 `%LOCALAPPDATA%\t3-sandbox\keep-running.log`.
 
+After a sleep, Windows ignores a request made before it. Tests on the spike machine on 2026-12-03, with the AC sleep
+timer at 2 minutes, showed this for `SetThreadExecutionState` and `PowerSetRequest` from session 0: when the request
+predated the sleep, the PC slept on its idle timer 2 minutes after a power-button wake, though `powercfg /requests`
+still listed it. A request made after the wake, by either API, kept the PC awake for the 7 minutes watched. So after
+each wake the task drops its request and makes it again, and logs `keeping the PC awake` again. In the same test, the
+task did so 11 seconds after the wake, and the PC stayed awake. Until the task notices a wake, within about a minute,
+nothing holds the PC awake, which matters only with Windows' shortest sleep timer of 1 minute.
+
+The task finds sleeps by comparing two counters: `GetTickCount64` counts time asleep and `QueryUnbiasedInterruptTime`
+doesn't, and neither follows clock changes. On the spike machine their difference matched the event log's sleep times
+to within a few seconds per sleep, so any sleep longer than 5 seconds counts as a wake.
+
 Staying awake also avoids a failure that a spike on 2026-12-02 found. After the Windows machine slept and woke,
 tailscaled in the sandbox couldn't reach Tailscale's control plane: its requests timed out after 2 minutes, so Serve
 couldn't get its TLS certificate and HTTPS failed. It recovered only after `systemctl restart tailscaled` in the
 sandbox. Manual sleep can still cause it, so the start-at-boot task also restarts tailscaled in the sandbox after
-Windows wakes. Its loop sleeps a minute at a time and doesn't run while Windows sleeps, so a gap of more than 3
-minutes between rounds means Windows slept. A sleep shorter than about 2 minutes leaves no such gap and goes
-unnoticed; gate 2 shows whether short sleeps break tailscaled too. That needs no second task on Windows' wake event,
-and a clock correction that looks like a gap costs one needless restart. A run of the task that finds the distro
+each wake it finds, as above. That needs no second task on Windows' wake event. A run of the task that finds the distro
 already running, as when setup restarts the task, restarts tailscaled after its first round too, since the run it
 replaced may not have noticed a sleep yet. WSL's clock can also drift after sleep, which breaks TLS until it resyncs;
 gate 2 shows whether that needs a fix too.
@@ -293,7 +302,7 @@ for turning on Virtual Machine Platform there.
    then `incus launch --vm` in the distro, then the repo's host test inside the sandbox with `T3_SANDBOX_VMS=1`.
    Record the CPU vendor and time a VM boot against the same machine's Linux boot.
 2. **Lifecycle gate.** Cold boot without logging in, with the S4U task, and reach T3 over HTTPS from another device.
-   Log in, log out, sleep and resume, and check again. Leave it for 24 hours, idle, with Windows' default sleep
+   Log in, log out, sleep and resume, and check again. Then, right after a wake, leave it idle past a short sleep
    timer: it must not sleep, the display must turn off, and `powercfg /requests` must list the task.
 3. **Unchanged scripts.** A full `t3-sandbox up`, then `doctor` with Windows' Tailscale off. Also the kernel modules
    check in `setup.sh`, the btrfs loop pool, nftables, AppArmor (the WSL kernel doesn't enable it by default), and the
