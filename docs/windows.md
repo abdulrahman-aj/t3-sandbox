@@ -1,6 +1,7 @@
 # Windows hosts: design
 
-Status: proposal. Nothing here is built yet. A hands-on spike on a real Windows 11 machine decides whether it ships.
+Status: proposal. Nothing here is built yet. A hands-on spike on a real Windows 11 machine decides whether it ships;
+gates 1 and 3 to 7 have passed, and 2 and 8 remain (see [Results](#results)).
 
 ## Goal
 
@@ -34,7 +35,10 @@ The Linux scripts need a few changes for a host that isn't on the tailnet itself
 
 - `doctor` checks T3 with `curl` to the sandbox's tailnet address from the host. The WSL distro has no Tailscale, and
   T3 and Tailscale Serve listen only inside the container, so on a host off the tailnet the check must run `curl`
-  inside the sandbox instead.
+  inside the sandbox instead. The spike confirmed both halves: with Windows' Tailscale off, the host's `curl` fails,
+  and the same URL fetched inside the sandbox answers.
+- `doctor` checks that the stay-awake service holds a logind idle inhibitor. In the distro that inhibitor can't keep
+  Windows awake, so on WSL the check must look for the Windows start-at-boot task instead.
 - `connect.sh` copies the host's Git identity and `gh` token into the sandbox. A fresh distro has neither, so the
   installer seeds them (below).
 - `T3_SANDBOX_VMS` and `T3_SANDBOX_NAME` must live in the distro's `~/.config/t3-sandbox/config`, not just the
@@ -149,21 +153,33 @@ report of Incus VMs working inside a container under WSL.
 
 ## Networking and the LAN block
 
-Keep WSL's default NAT mode. The sandbox then sits behind two NAT layers, and Tailscale connections may go through
-relays more often. Mirrored mode exposes more of the host network and is untested with Incus bridges.
+Keep WSL's default NAT mode. The sandbox then sits behind two NAT layers. Mirrored mode exposes more of the host
+network and is untested with Incus bridges.
+
+On the home LAN, expect Tailscale relays (DERP) only. The LAN block hides the sandbox's LAN address, so a device on
+the same LAN can reach it directly only through hairpin NAT on the router. In the spike, every path to and from the
+sandbox went through DERP, with Windows' Tailscale on or off, and a 256 MiB download through T3's HTTPS ran at about
+1.4 MB/s.
 
 WSL's network interface has an MTU of 1280, which Tailscale's docs call "not large enough for Tailscale to
 function". When tailscaled runs in the distro, it raises that interface to 1340
 ([Tailscale](https://tailscale.com/docs/install/windows/wsl2)). Here tailscaled runs in the container, so that
 workaround never touches the distro's interface. The installer must raise the distro's `eth0` MTU to at least 1340
-itself, at every boot.
+itself, at every boot. With it at 1340, packets of 1340 bytes leave the sandbox, larger ones get "fragmentation
+needed" back from the bridge, and large transfers complete intact.
 
 Tailscale on Windows and Tailscale in the sandbox shouldn't carry each other's traffic; Tailscale warns that traffic
 "from WSL 2 over Tailscale on the Windows host will not work".
 
-The LAN block filters by destination. The WSL subnet and Windows gateway (172.16.0.0/12), the home LAN
-(192.168.0.0/16) and Windows' own tailnet address (100.64.0.0/10) all fall in the blocked ranges, so it should still
-block Windows and the LAN. Unverified.
+The LAN block filters by destination. The WSL subnet and Windows gateway (172.16.0.0/12) and the home LAN
+(192.168.0.0/16) fall in the blocked ranges, and the spike confirmed that the sandbox can't reach the Windows
+gateway, Windows' LAN address, the distro or the router, while github.com still works.
+
+Windows' tailnet address (100.64.0.0/10) is in the blocked ranges too, but the block covers it only while the
+sandbox's own Tailscale is down. While it runs, tailnet addresses route over the sandbox's `tailscale0`, which never
+crosses the bridge or its ACL. The sandbox then reaches Windows as any tailnet device can. On the spike machine,
+Windows' firewall let the tailnet reach SSH (opened for the spike) and ports 135, 445 (SMB) and 5040, which it closes
+to the LAN. Only tailnet policy can close that (see [Open questions](#open-questions)).
 
 ## Disk
 
@@ -173,6 +189,11 @@ sandbox frees isn't returned to Windows without a compact or sparse mode. `wsl -
 compacts a stopped distro ([PR #40481](https://github.com/microsoft/WSL/pull/40481)), so it means a short outage. WSL 3.0.2 re-enabled sparse mode as experimental
 ([PR #41726](https://github.com/microsoft/WSL/pull/41726)), and a VHDX corruption report is still open
 ([#10609](https://github.com/microsoft/WSL/issues/10609)), so v1 leaves it off.
+
+Freed space does get through both filesystems on its own: the pool's btrfs discards asynchronously, the loop device
+punches holes in the pool's file, and the distro mounts its ext4 with `discard`. In the spike, deleting 10 GiB in the
+sandbox freed it in the distro within a minute, while the VHDX stayed at its peak until a compact. The compact took
+24 seconds and brought the VHDX back to its size before the write.
 
 ## Memory, CPU and gaming
 
@@ -187,9 +208,15 @@ Two layers limit the sandbox:
 
 On Windows, CPU priority inside the sandbox doesn't help a game. It only ranks processes inside the WSL VM, and
 Windows schedules the VM as a whole. What frees CPU for a game is fewer CPUs (`t3-sandbox limits cpus=2`) or pausing
-the sandbox. Lowering the sandbox's memory limit pushes its memory to swap or kills processes, and WSL's
-`autoMemoryReclaim` (default `dropCache`) returns only cached memory to Windows. Whether the VM gives back the rest
-without a restart is a spike question.
+the sandbox. In the spike, `t3-sandbox limits cpus=2` took the loaded WSL VM from 16 cores to 2 within ten seconds,
+and Windows' total CPU from 100% to about 15%. A nested VM's QEMU runs in the sandbox's cgroup, so the cap covers it.
+
+The WSL VM gives memory back without a restart. When a process in the sandbox freed 10 GiB, the VM's memory as
+Windows sees it fell by that much within about 20 seconds, because WSL's kernel reports free pages to the host. Page
+cache from a 10 GiB write left as quickly once the file was deleted. The memory limit is a slower lever for gaming:
+`t3-sandbox limits` refuses a memory limit below what the sandbox's processes hold, so the user stops work first.
+Past the limit, the kernel kills processes in the sandbox rather than swapping, because the sandbox's cgroup allows
+no swap. In the spike it killed only the process that went over, and T3 kept running.
 
 ## Security
 
@@ -197,6 +224,11 @@ With interop on, root in the distro can run Windows programs as the user and rea
 escape would then reach the user's Windows account. The installer turns off interop and automount in `wsl.conf`.
 That's defence in depth only: root in the distro can turn them back on. `.wslconfig` is global, so the installer
 merges its settings and reports what it changed.
+
+AppArmor is off under WSL. The WSL kernel builds it in but boots with SELinux as the default and no `lsm=` argument,
+so Incus and Docker in the sandbox run without AppArmor profiles. Containment then rests on the unprivileged
+container's ID mapping and seccomp. A `kernelCommandLine` in `.wslconfig` could turn AppArmor on for every distro;
+that's untested (see [Open questions](#open-questions)).
 
 Turning on Virtual Machine Platform changes Windows' boot configuration (the hypervisor launches at boot). It doesn't
 touch the Linux boot loader or other disks, but on a dual-boot machine the user should know.
@@ -246,6 +278,43 @@ for turning on Virtual Machine Platform there.
 
 If gate 1 or 2 fails, try the Hyper-V fallback on the same machine before giving up.
 
+### Results
+
+Gates 3 to 7 ran on 2026-12-02 on a Windows 11 machine with an AMD CPU, WSL 3.0.5 and its 6.18 kernel, with the
+`login-free-up` branch (#26) merged with the LAN block (#12) installed in the distro. Gate 1 passed earlier that
+day. Gates 2 and 8 wait for the start-at-boot task and the installer.
+
+3. **Unchanged scripts: passed.** `t3-sandbox up`, run again on an existing sandbox, asked nothing and ended with one
+   pairing link. It moved the running sandbox onto the LAN block's bridge without breaking Tailscale or Serve. With
+   Windows' Tailscale off, `doctor` failed two checks: T3, as [Architecture](#architecture) predicts, and
+   stay-awake, which doesn't fit WSL. setup.sh's kernel modules check passes because WSL mounts its modules
+   at `/usr/lib/modules/<version>`, and btrfs, loop, bridge, tun, KVM and vhost-vsock need no `modprobe`. The pool
+   is btrfs on a loop file as on Linux, and nftables renders the LAN block's ACL. The sandbox's timezone matched
+   Windows', so the nightly update runs at local night. AppArmor is off (see [Security](#security)). A first `up`
+   on a fresh distro wasn't covered; it needs a Tailscale login and belongs to gate 8.
+4. **LAN block: passed, except Windows' tailnet address.** A container on Incus's default bridge reached every
+   target, so each refusal counts. The sandbox couldn't reach the Windows gateway, Windows' LAN address, the distro,
+   the router or another sandbox. It reached Windows' tailnet address over its own Tailscale (see
+   [Networking](#networking-and-the-lan-block)). It also reaches WSL's DNS proxy on port 53 of a distro address,
+   the README's known gap for port 53, which adds nothing because the bridge's DNS forwards there anyway.
+5. **Tailscale: passed.** `netcheck` found UDP and the nearest DERP region with Windows' Tailscale on and off.
+   `tailscale ping` in both directions answered through DERP only. A 256 MiB file through T3's HTTPS arrived intact
+   in both states, and 1340-byte packets leave the sandbox, so the 1340 MTU drops nothing.
+6. **Resources: passed.** Under 16 busy loops, a 10 GiB process and a loaded nested VM, `limits cpus=2` freed
+   Windows' CPU within ten seconds, and freed memory went back to Windows in about 20 seconds (see
+   [Memory, CPU and gaming](#memory-cpu-and-gaming)).
+7. **Disk: passed.** Discards reach the distro's ext4, and a compact returns the space (see [Disk](#disk)). After
+   `wsl --terminate` and a restart, the sandbox ran within 7 seconds and T3 answered within 13.
+
+Known gaps the spike found, to fix before Windows ships:
+
+- `doctor` checks T3 from the host and stay-awake through logind, which both fail on WSL (see
+  [Architecture](#architecture)).
+- `t3-sandbox limits` drops the whole command when one setting is refused, so `limits cpus=2 memory=6GiB` changes no
+  CPUs while memory is in use. It should apply the valid settings and report the refused one.
+- After the sandbox restarts, its agent user can't open `/dev/kvm` or `/dev/vhost-vsock`, on Linux hosts too. A
+  separate fix is in progress.
+
 ## Open questions
 
 - Store a Tailscale auth key to skip the login, or keep the manual login?
@@ -253,3 +322,7 @@ If gate 1 or 2 fails, try the Hyper-V fallback on the same machine before giving
 - Should the installer add a resume hook, such as a task on Windows' wake event, that restarts tailscaled in the
   sandbox? Manual sleep still leaves tailscaled unable to reach the control plane (see
   [Keeping it running](#keeping-it-running)).
+- How should the sandbox be kept off Windows over the tailnet? Tagging it and denying it the owner's other devices
+  in tailnet policy would do it (TODO.md's "Tailnet access"), or the docs can list it as a gap.
+- Should the installer turn AppArmor on with a `.wslconfig` `kernelCommandLine`, which applies to every distro, or
+  accept seccomp and ID mapping alone?
