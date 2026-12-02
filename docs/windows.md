@@ -119,14 +119,14 @@ The task's logon type decides whether the user types a password:
 Anything that runs `wsl --shutdown`, such as Docker Desktop or a WSL update, stops the sandbox until the next boot or
 a manual `t3-sandbox up`.
 
-Windows' default sleep timer would take the sandbox offline whenever the PC is idle, so the start-at-boot task keeps
-the PC awake, as the stay-awake service does on Linux. While the distro runs, the task holds
-`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`. That blocks idle sleep only: the display still turns
-off on its timer, and sleep from the Start menu, the lid or the power button still works. The flag lasts only while
-the thread that set it runs, so the task stays running and checks every minute that the distro still runs, instead
-of starting it and exiting. It needs no run-time limit, since Task Scheduler stops a task after 3 days by default.
-Its request shows in `powercfg /requests`. `T3_SANDBOX_STAY_AWAKE=0` in the distro's
-`~/.config/t3-sandbox/config` turns it off, as on Linux; the task reads that file through `wsl.exe`.
+Windows' default sleep timer would take the sandbox offline whenever the PC is idle. The plan is for the
+start-at-boot task to keep the PC awake, as the stay-awake service does on Linux. While the distro runs, the task
+holds `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`. That blocks idle sleep only. The display still
+turns off on its timer, and sleep from the Start menu, the lid or the power button still works. The flag lasts only
+while the thread that set it runs, so the task stays running and checks every minute that the distro still runs,
+instead of starting it and exiting. The installer registers it with no execution time limit, because Task Scheduler
+otherwise stops a task after 3 days. Its request shows in `powercfg /requests`. `T3_SANDBOX_STAY_AWAKE=0` in the
+distro's `~/.config/t3-sandbox/config` turns it off, as on Linux; the task reads that file through `wsl.exe`.
 
 Staying awake also avoids a failure that a spike on 2026-12-02 found. After the Windows machine slept and woke,
 tailscaled in the sandbox couldn't reach Tailscale's control plane: its requests timed out after 2 minutes, so Serve
