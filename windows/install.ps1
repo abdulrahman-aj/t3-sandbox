@@ -199,7 +199,7 @@ function Invoke-BootTask([int]$seconds = 90) {
         [void]$stream.Seek($offset, 'Begin')
         if ((New-Object IO.StreamReader $stream).ReadToEnd() -match '(?m)^\S+ started t3-sandbox\r?$') { return $true }
       } finally { $stream.Dispose() }
-    } catch [IO.IOException] { } # not there yet, or mid-write
+    } catch [IO.IOException] { Write-Verbose "no log to read yet: $_" } # or mid-write
     Start-Sleep -Seconds 2
   }
   return $false
