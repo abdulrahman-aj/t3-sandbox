@@ -34,7 +34,10 @@ function Get-State {
   } | ConvertTo-Json
 }
 
-Invoke-Install
+# The runner has no distro yet, so the .wslconfig change mustn't come with a
+# warning that WSL is running.
+Invoke-Install | Tee-Object -Variable first
+Assert (-not ($first -match 'WSL is running')) 'with no distro running, setup doesn''t say WSL is running'
 Assert ((Invoke-InDistro cat /proc/1/comm) -eq 'systemd') 'systemd runs the distro'
 Assert ((Invoke-Checked $wsl -d t3-sandbox --exec id -un) -eq 'agent') 'agent is the default user'
 Assert ((Invoke-InDistro cat /sys/class/net/eth0/mtu) -eq '1340') 'eth0 MTU is 1340'
