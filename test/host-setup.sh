@@ -131,10 +131,6 @@ t3_on_loopback_only() {
   done
 }
 t3_on_loopback_only
-# TEMP experiment, removed before review: does `t3 update` move the service?
-# shellcheck disable=SC2016
-in_vm incus exec test-sandbox -- su - agent -c 'set -x; t3 --version; t3 status --json; ps -u agent -o pid,args | grep -i "[t]3/runtime"; t3 update 0.1.14-nightly.20261201.5580 --yes; t3 --version; t3 status --json; t3 service status; sleep 5; ps -u agent -o pid,args | grep -i "[t]3/runtime"; t3 service install' || true
-t3_on_loopback_only
 # T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.
