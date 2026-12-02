@@ -32,7 +32,10 @@ expect 0 "a host that takes the connection" env
 # Nothing listens on port 1, so only the proxy could make it look reachable.
 url=https://127.0.0.1:1/
 expect 1 "a host that refuses" env
-expect 1 "a refusing host behind a proxy" env HTTPS_PROXY="http://127.0.0.1:$port" https_proxy="http://127.0.0.1:$port"
+# Without NO_PROXY, which could exempt 127.0.0.1 and hide a probe that uses
+# the proxy.
+expect 1 "a refusing host behind a proxy" env -u NO_PROXY -u no_proxy \
+  HTTPS_PROXY="http://127.0.0.1:$port" https_proxy="http://127.0.0.1:$port"
 mkdir "$tmp/bin" && printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/curl" && chmod +x "$tmp/bin/curl"
 expect 2 "a curl that printed nothing" env PATH="$tmp/bin:$PATH"
 

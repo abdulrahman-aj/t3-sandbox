@@ -265,7 +265,8 @@ keeps Ubuntu's own.
 Agents are told where they are: [sandbox/AGENTS.md](sandbox/AGENTS.md) reaches Claude, Codex, OpenCode and agy
 through hooks that add to your agent-config's instructions instead of replacing them. It says to work locally,
 what the sandbox has, which actions need you on the host, and to send fixes to the sandbox as pull requests to
-this repo.
+this repo. agy's hook is `~/.gemini/GEMINI.md`, so if your agent-config puts a `GEMINI.md` there, `up` leaves it
+alone and prints the command that adds the note to it.
 
 Memory, CPUs and CPU priority have [limits](#limits) you can change. Deferred decisions are in
 [TODO.md](TODO.md).

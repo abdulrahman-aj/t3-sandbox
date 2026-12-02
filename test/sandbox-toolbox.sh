@@ -81,28 +81,25 @@ opencode_note() { opencode debug config | jq -e --arg n "$note" '[.. | strings] 
 check note-opencode opencode_note
 check note-claude cmp /etc/claude-code/CLAUDE.md "$note"
 check note-agy cmp ~/.gemini/GEMINI.md "$note"
-# A home ($1) whose GEMINI.md links to the user's own, with mode $2.
-agy_home() {
-  mkdir -p "$1/.gemini" "$1/config" && echo 'my own rule' >"$1/config/GEMINI.md" &&
-    chmod "$2" "$1/config/GEMINI.md" && ln -s ../config/GEMINI.md "$1/.gemini/GEMINI.md"
+# A GEMINI.md the user already has stays as it is, whether a link or a file
+# and whether readable or not, and provisioning goes on. $1 names the home,
+# $2 is the mode of the user's file and $3 is "link" for a link to it.
+agy_leaves_own() {
+  local h=$tmp/agy-$1 own
+  mkdir -p "$h/.gemini" "$h/config" || return
+  if [[ $3 == link ]]; then
+    own=$h/config/GEMINI.md
+    ln -s ../config/GEMINI.md "$h/.gemini/GEMINI.md" || return
+  else
+    own=$h/.gemini/GEMINI.md
+  fi
+  echo 'my own rule' >"$own" && chmod "$2" "$own" || return
+  HOME=$h bash /usr/local/share/t3-sandbox/agy-note.sh || return
+  chmod u+r "$own"
+  [[ $(<"$own") == 'my own rule' ]] && { [[ $3 != link ]] || [[ $(readlink "$h/.gemini/GEMINI.md") == ../config/GEMINI.md ]]; }
 }
-agy_note() { HOME=$1 bash /usr/local/share/t3-sandbox/agy-note.sh; }
-# A GEMINI.md the user has keeps its text, stays a link, and holds the note
-# once however often provisioning runs.
-agy_keeps_own() {
-  local h=$tmp/agy-own
-  agy_home "$h" 0644 && agy_note "$h" && agy_note "$h" && [[ -L $h/.gemini/GEMINI.md ]] &&
-    grep -qx 'my own rule' "$h/config/GEMINI.md" &&
-    [[ $(grep -cxF "$(head -n1 "$note")" "$h/config/GEMINI.md") == 1 ]]
-}
-check note-agy-own-gemini agy_keeps_own
-# A read-only one (a home-manager dotfile, say) is left as it is, and
-# provisioning goes on.
-agy_read_only() {
-  local h=$tmp/agy-ro
-  agy_home "$h" 0444 && agy_note "$h" && [[ $(<"$h/config/GEMINI.md") == 'my own rule' ]]
-}
-check note-agy-read-only agy_read_only
+check note-agy-own-link agy_leaves_own link 0644 link
+check note-agy-own-unreadable agy_leaves_own unreadable 0000 file
 
 cd ~ && rm -rf "$tmp"
 if ((${#failed[@]})); then
