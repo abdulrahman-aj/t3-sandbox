@@ -95,8 +95,18 @@ function Get-Distro {
     Where-Object { $_.GetValue('DistributionName') -eq $distro }
 }
 
+# The running distros, or $null when that can't be told. With no distro
+# registered, none can run. Otherwise the asking goes through System32's
+# wsl.exe when the MSI's isn't there, since that stub also reaches a Store
+# (MSIX) or built-in WSL, whose distros an MSI install would stop too.
 function Get-RunningDistro {
-  if (Test-Path $wsl) { @((Get-NativeOutput $wsl --list --running --quiet) -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+  if (-not (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue)) { return , @() }
+  $exe = if (Test-Path $wsl) { $wsl } else { "$env:SystemRoot\System32\wsl.exe" }
+  if (-not (Test-Path $exe)) { return $null }
+  $ErrorActionPreference = 'Continue'
+  $out = & $exe --list --running --quiet 2>$null
+  if ($LASTEXITCODE -ne 0) { return $null }
+  return , @($out | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
 
 # A command in the distro, as `wsl.exe --exec`, with no shell in between.
@@ -173,17 +183,21 @@ function Test-TaskStarted([datetime]$since) {
   [bool]($line -and [datetime]($line -split ' ')[0] -ge $since.AddSeconds(-1))
 }
 
-# (Re)starts the boot task and waits up to a minute for it to start the
+# (Re)starts the boot task and waits up to 90 seconds for it to start the
 # distro. keep-running.ps1 starts it at once when WSL works and keeps
-# retrying when it doesn't, so a minute without success means it can't.
+# retrying when it doesn't, so that long without success means it can't.
+# Starting is asynchronous: the task may still be Ready or Queued at first,
+# so only a run that began and then ended counts as failing early.
 function Invoke-BootTask {
   Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
-  $since = Get-Date
+  $since = (Get-Date).AddSeconds(-1)
   try { Start-ScheduledTask -TaskName 't3-sandbox' } catch { Write-Warning $_; return $false }
-  $deadline = $since.AddSeconds(60)
+  $deadline = $since.AddSeconds(90)
   while ((Get-Date) -lt $deadline) {
     if (Test-TaskStarted $since) { return $true }
-    if ((Get-ScheduledTask -TaskName 't3-sandbox').State -ne 'Running') { return $false }
+    $state = (Get-ScheduledTask -TaskName 't3-sandbox').State
+    $ran = (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime -ge $since
+    if ($ran -and $state -notin 'Running', 'Queued') { return $false }
     Start-Sleep -Seconds 2
   }
   return $false
@@ -257,18 +271,22 @@ function Install-Sandbox {
   $restartFor = @()
   $installed = if (Test-Path $wsl) { [version](Get-Item $wsl).VersionInfo.ProductVersion } else { $null }
   if (-not $installed -or $installed -lt $wslVersion) {
-    # The upgrade stops the WSL service, which ends every running distro.
-    $running = Get-RunningDistro
-    if ($running) {
-      Write-Host "    WSL $installed is older than $wslVersion, which setup needs. Upgrading it stops these running distros: $($running -join ', ')."
-      if ((Read-Answer 'Upgrade WSL now? [y/N]') -notmatch '^[yY]') {
-        throw "WSL wasn't upgraded. Run setup again when those distros can stop."
-      }
-    }
     Write-Host "    installing WSL $wslVersion"
     $msi = Join-Path $env:TEMP 'wsl.x64.msi'
     Invoke-WebRequest -UseBasicParsing -Uri $wslMsi -OutFile $msi
     if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $wslMsiSha256) { Remove-Item $msi; throw "The WSL download doesn't match its checksum." }
+    # The install stops the WSL service, which ends every running distro.
+    # Asked right before it, after the download, and also when it can't be
+    # told whether any run.
+    $running = Get-RunningDistro
+    if ($null -eq $running -or $running.Count) {
+      $which = if ($null -eq $running) { 'any running distros (setup couldn''t check which run)' } else { "these running distros: $($running -join ', ')" }
+      Write-Host "    Installing WSL $wslVersion stops $which."
+      if ((Read-Answer 'Install it now? [y/N]') -notmatch '^[yY]') {
+        Remove-Item $msi
+        throw "WSL wasn't installed. Run setup again when the running distros can stop."
+      }
+    }
     $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
     Remove-Item $msi
     if ($p.ExitCode -notin 0, 3010) { throw "Installing WSL failed with exit code $($p.ExitCode)." }
@@ -317,7 +335,7 @@ function Install-Sandbox {
   }
   # Applying it needs `wsl --shutdown`, which would stop the user's other
   # distros too, so that's left to them or the next restart.
-  if ($wslconfigChanged -and (Get-RunningDistro)) {
+  if ($wslconfigChanged -and @(Get-RunningDistro).Count) {
     Write-Warning 'WSL is running, so these settings apply after the next Windows restart or `wsl --shutdown` (which stops every distro).'
   }
 
@@ -375,37 +393,46 @@ function Install-Sandbox {
   Add-ToPath (Join-Path $dir 'bin')
 
   Write-Step 'Checking the start-at-boot task'
-  if (-not (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue)) {
+  $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
+    -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dir\keep-running.ps1`""
+  $task = Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
+  if (-not $task) {
     # A task that runs before anyone logs in. S4U needs no password and works
     # with PIN-only accounts; it lacks network credentials, which the
-    # sandbox doesn't use.
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-      -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dir\keep-running.ps1`""
-    Register-ScheduledTask -TaskName 't3-sandbox' -Action $action -Settings (Get-TaskSetting) `
-      -Trigger (New-ScheduledTaskTrigger -AtStartup) `
-      -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType S4U -RunLevel Limited) | Out-Null
+    # sandbox doesn't use. A refusal goes to the fallbacks below.
+    try {
+      $task = Register-ScheduledTask -TaskName 't3-sandbox' -Action $action -Settings (Get-TaskSetting) `
+        -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+        -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType S4U -RunLevel Limited)
+    } catch {
+      if ($SetupOnly) { throw }
+      Write-Warning "Task Scheduler refused a start-at-boot task without a password: $_"
+    }
   }
   if (-not $SetupOnly) {
     # Whether the task, new or left by an earlier run, starts the distro.
     # Task Scheduler runs a started task under its logon type, as at boot.
-    $task = Get-ScheduledTask -TaskName 't3-sandbox'
-    $ok = $task.State -eq 'Running' -and (Test-TaskStarted (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime)
-    if (-not $ok) { $ok = Invoke-BootTask }
+    $type = if ($task) { [string]$task.Principal.LogonType } else { 'S4U' }
+    $ok = $false
+    if ($task) {
+      $ok = $task.State -eq 'Running' -and (Test-TaskStarted (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime)
+      if (-not $ok) { $ok = Invoke-BootTask }
+    }
     # The fallbacks docs/windows.md lists: a stored password, then at logon.
-    if (-not $ok -and $task.Principal.LogonType -eq 'S4U') {
+    if (-not $ok -and $type -eq 'S4U') {
       Write-Warning 'The start-at-boot task couldn''t start WSL without a password.'
       $password = Read-Host -AsSecureString "Windows password for $($me.Name), stored by Task Scheduler (empty: start the sandbox when you log in instead)"
       $plain = (New-Object System.Net.NetworkCredential '', $password).Password
       if ($plain) {
         try {
-          Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $task.Actions -Settings $task.Settings `
-            -Trigger $task.Triggers -User $me.Name -Password $plain | Out-Null
+          Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $action -Settings (Get-TaskSetting) `
+            -Trigger (New-ScheduledTaskTrigger -AtStartup) -User $me.Name -Password $plain | Out-Null
           $ok = Invoke-BootTask
         } catch { Write-Warning $_ }
       }
     }
-    if (-not $ok -and $task.Principal.LogonType -ne 'Interactive') {
-      Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $task.Actions -Settings $task.Settings `
+    if (-not $ok -and $type -ne 'Interactive') {
+      Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $action -Settings (Get-TaskSetting) `
         -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me.Name) `
         -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Limited) | Out-Null
       $ok = Invoke-BootTask

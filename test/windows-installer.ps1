@@ -54,14 +54,19 @@ Assert ($before -eq $after) 'a second run changes nothing'
 $settings = ([xml](Export-ScheduledTask -TaskName 't3-sandbox')).Task.Settings
 Assert ($settings.DisallowStartIfOnBatteries -eq 'false' -and $settings.StopIfGoingOnBatteries -eq 'false') 'the tasks run on battery'
 
-# A run that wrote wsl.conf and then failed (say in apt) leaves this marker
-# for the running init; a retry must still restart the distro. And a config
-# whose last line has no newline must keep that line whole.
+# A run interrupted while it changes wsl.conf must still restart the distro
+# when retried. Here the run fails at the restart marker, made unwritable,
+# which is the step that brackets the wsl.conf write. And a config whose last
+# line has no newline must keep that line whole.
 $init = Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat
-Invoke-InDistro sh -c "mkdir -p /var/lib/t3-sandbox && echo $init > /var/lib/t3-sandbox/wsl-conf-pending"
+Invoke-InDistro sh -c "sed -i '/^default=/d' /etc/wsl.conf && rm -f /var/lib/t3-sandbox/wsl-conf-pending && chattr +i /var/lib/t3-sandbox"
 Invoke-InDistro sh -c "printf 'T3_SANDBOX_POOL_SIZE=40GiB' > /home/agent/.config/t3-sandbox/config"
+$failed = $false
+try { Invoke-Install } catch { $failed = $true }
+Assert $failed 'the interrupted run fails'
+Invoke-InDistro chattr -i /var/lib/t3-sandbox
 Invoke-Install
-Assert ((Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat) -ne $init) 'a retry restarts the distro for a pending wsl.conf'
+Assert ((Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat) -ne $init) 'a retry restarts the distro for the wsl.conf change'
 $init = Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat
 Invoke-Install
 Assert ((Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat) -eq $init) 'the run after that restart doesn''t restart again'

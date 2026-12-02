@@ -79,14 +79,14 @@ disk on another drive, pass `-Location`:
 | Turn on VT-x or AMD-V in the firmware if it's off | **user**, only if needed |
 | Relaunch elevated | **user** approves UAC |
 | Set the Windows Time service to start automatically and resync the clock. A dual-boot PC's clock can be hours off after Linux set it, and apt then rejects Debian's signed indexes | script |
-| Install WSL from its GitHub release's MSI, checked against a pinned SHA-256, if WSL is missing or older than the tested release. `wsl --install` does nothing when run without a desktop session, as over SSH, and the Store may need a sign-in. The upgrade stops every running distro, so if any run, setup names them and asks first, and stops if the answer is no | script, **user** only if distros run |
+| Install WSL from its GitHub release's MSI, checked against a pinned SHA-256, if WSL is missing or older than the tested release. `wsl --install` does nothing when run without a desktop session, as over SSH, and the Store may need a sign-in. The install stops every running distro, so right before it, setup names the running distros and asks first, and stops if the answer is no. It also asks when it can't tell: a Store (MSIX) or built-in WSL has no MSI `wsl.exe`, so it asks through System32's `wsl.exe` | script, **user** only if distros may run |
 | Turn on Virtual Machine Platform with DISM if it's off. It's off on a clean Windows 11 and on if WSL or Docker Desktop was installed before | script |
 | Reboot, only if the MSI or the previous step asks for one. A one-time elevated at-logon task resumes the script, so there's no second UAC prompt | **user** picks when |
 | Merge `.wslconfig` (see below) and report what changed. If WSL is running, the changes wait for the next restart, because applying them needs `wsl --shutdown`, which stops every distro | script |
 | `wsl --install -d Debian --name t3-sandbox --no-launch`, with `--location` if the user passes a drive | script |
 | As root (`windows/distro-setup.sh`): write `/etc/wsl.conf` (systemd on; interop, Windows PATH and automount off; default user `agent`), add the `eth0` MTU unit (see [Networking](#networking-and-the-lan-block)), add the apt repo, install or upgrade the package (it brings `sudo`, `git` and `gh`), create user `agent` with passwordless sudo | script |
 | Write the distro's `~/.config/t3-sandbox/config`: `T3_SANDBOX_NAME=<computer>-win-sandbox`, and `T3_SANDBOX_VMS=1` if `/dev/kvm` exists, unless the file already sets them | script |
-| `wsl --terminate t3-sandbox` while a `wsl.conf` change waits for a restart, so systemd and the default user take effect. A marker records the distro's PID 1 when the file was written, so a retry after a failed run still restarts it | script |
+| `wsl --terminate t3-sandbox` while a `wsl.conf` change waits for a restart, so systemd and the default user take effect. A marker, written just before the file, records the distro's PID 1, so a retry after a failed run still restarts it | script |
 | Copy the Windows user's Git name, email and `gh auth token` into the distro if they exist | script |
 | Type a Git name and email if neither Windows nor the distro has them, since `up` refuses to give the sandbox an empty identity | **user**, only if needed |
 | Sign in to GitHub with `gh auth login` and a device code if the distro isn't signed in and Windows had no token, or one that the distro's `gh` refused (such as a `GH_TOKEN` without `read:org`) | **user**, only if needed |
@@ -129,14 +129,14 @@ The task's logon type decides whether the user types a password:
 - "Run whether user is logged on or not" with a stored password, if S4U fails.
 - At logon, if pre-login start doesn't work at all. No password, but the sandbox waits for a login.
 
-The installer finds out which works by starting the task, because Task Scheduler runs a started task under its
-logon type, as it would at boot. Every run checks the task it finds, new or left by an earlier run: one that is
-running and has logged starting the distro since its last start passes; otherwise the installer restarts it. If
-it doesn't log that it started the distro within a minute, an S4U task gets the next fallback: the installer asks
-for the Windows password, and an empty answer picks the at-logon task. A task that works stays as it is, so a
-re-run doesn't ask for the password again. On the spike machine, S4U tasks ran `wsl.exe` and saw the running
-distro, at both the limited and the highest run level, so the task runs limited. Both the boot task and the resume
-task may start and keep running on battery, which Task Scheduler's defaults forbid.
+The installer finds out which works by starting the task, because Task Scheduler runs a started task under its logon
+type, as it would at boot. Every run checks the task it finds, new or left by an earlier run: one that is running
+and has logged starting the distro since its last start passes; otherwise the installer restarts it. If it doesn't
+log that it started the distro within 90 seconds, or Task Scheduler refuses to register it, an S4U task gets the
+next fallback: the installer asks for the Windows password, and an empty answer picks the at-logon task. A task that
+works stays as it is, so a re-run doesn't ask for the password again. On the spike machine, S4U tasks ran `wsl.exe`
+and saw the running distro, at both the limited and the highest run level, so the task runs limited. Both the boot
+task and the resume task may start and keep running on battery, which Task Scheduler's defaults forbid.
 
 Anything that runs `wsl --shutdown`, such as Docker Desktop or a WSL update, stops the sandbox until the next boot or
 a manual `t3-sandbox up`.
@@ -266,11 +266,11 @@ GitHub's `windows-2025` runners can run WSL2 ([runner-images
 there. So:
 
 - CI on `windows-2025` (`.github/workflows/windows.yml`, `test/windows-installer.ps1`): lint the PowerShell with
-  PSScriptAnalyzer, run the installer with `-SetupOnly`, check the distro, run it again and check that the second run
-  changes nothing. Then it checks that the tasks run on battery, that a retry after a failed run still restarts the
-distro for a pending `wsl.conf`, and that a config without a final newline keeps its last line. Last, it starts
-the boot task, checks `powercfg /requests` and uninstalls. `-SetupOnly` skips the
-  sign-ins and `t3-sandbox up`, which needs a Tailscale login.
+  PSScriptAnalyzer, run the installer with `-SetupOnly`, check the distro, run it again and check that the second
+  run changes nothing. Then it checks that the tasks run on battery, that a run interrupted while it changes
+  `wsl.conf` still restarts the distro when retried, and that a config without a final newline keeps its last line.
+  Last, it starts the boot task, checks `powercfg /requests` and uninstalls. `-SetupOnly` skips the sign-ins and
+  `t3-sandbox up`, which needs a Tailscale login.
 - A self-hosted runner on a real Windows 11 machine for the VM path and reboots, triggered by hand.
 - The Linux side keeps its existing tests, plus a test for `doctor` on a host without Tailscale.
 

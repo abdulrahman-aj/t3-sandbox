@@ -36,12 +36,13 @@ default=agent'
 # The change waits for a restart while the distro's init is the one that saw
 # it written: a restart starts a new PID 1. The marker records that init, so
 # a run that fails later (say in apt) still gets its restart when retried.
+# Written before wsl.conf, so no interruption leaves a change unmarked.
 marker=/var/lib/t3-sandbox/wsl-conf-pending
 init=$(cut -d ' ' -f 22 /proc/1/stat)
 if [[ $(cat /etc/wsl.conf 2>/dev/null) != "$wsl_conf" ]]; then
-  printf '%s\n' "$wsl_conf" >/etc/wsl.conf
   install -d /var/lib/t3-sandbox
   echo "$init" >"$marker"
+  printf '%s\n' "$wsl_conf" >/etc/wsl.conf
 fi
 
 # WSL's eth0 has an MTU of 1280, too small for Tailscale's packets. tailscaled
