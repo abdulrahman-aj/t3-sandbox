@@ -72,6 +72,15 @@ jobs:
         with:
           name: packages-${{ github.sha }}
           path: out/packages
+      # test/ci-incus.sh says why. A new key each week picks up package
+      # updates; the previous week's cache supplies everything unchanged.
+      - id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ci-apt
+          key: ci-apt-${{ hashFiles('test/ci-incus.sh') }}-${{ steps.week.outputs.week }}
+          restore-keys: ci-apt-${{ hashFiles('test/ci-incus.sh') }}-
       - name: Set up Incus with KVM
         run: bash test/ci-incus.sh
       - run: sudo bash test/host-setup.sh "${{ matrix.image }}" ${{ matrix.args }}
