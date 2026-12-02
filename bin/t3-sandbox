@@ -25,7 +25,7 @@ if [[ -n $config && -f $config ]]; then
     line=${line%$'\r'}
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
     key=${line%%=*} value=${line#*=}
-    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS|MEMORY|CPUS|CPU_PRIORITY)$ ]]; then
+    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS|MEMORY|CPUS|CPU_PRIORITY|STAY_AWAKE)$ ]]; then
       echo "t3-sandbox: ignored line $n of $config: not a known NAME=value setting" >&2
       continue
     fi
@@ -66,7 +66,8 @@ Usage: t3-sandbox COMMAND [ARG]
 Settings, in the environment or ~/.config/t3-sandbox/config (see the README):
 T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE, T3_SANDBOX_IMAGE,
 T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_VMS (1 lets agents run VMs),
-T3_SANDBOX_MEMORY (16GiB), T3_SANDBOX_CPUS (all), T3_SANDBOX_CPU_PRIORITY (low).
+T3_SANDBOX_MEMORY (16GiB), T3_SANDBOX_CPUS (all), T3_SANDBOX_CPU_PRIORITY (low),
+T3_SANDBOX_STAY_AWAKE (0 lets the host sleep when idle).
 
 Limits: t3-sandbox limits [reset] [memory=SIZE] [cpus=N|all] [priority=low|normal]
 USAGE
@@ -86,12 +87,15 @@ cmd=${1:-help}
 shift || true
 case $cmd in
   up)
+    # Before anything changes, so a typo doesn't cost a full provisioning pass.
+    bash "$root/host/stay-awake.sh" check "${T3_SANDBOX_STAY_AWAKE:-}"
     # Host setup only until its last step (the bridge) exists, so a repair
     # needs no sudo and an interrupted setup runs again. Probed with the
     # group, which a NixOS rebuild grants before the shell has it.
     as_incus incus network show incusbr0 >/dev/null 2>&1 || sudo bash "$root/host/setup.sh" "$USER" "$pool_size"
     as_incus bash "$root/host/create.sh" "$name" "$image" "${settings[@]}"
     as_incus bash "$root/host/vms.sh" "$name" "${T3_SANDBOX_VMS:-}"
+    as_incus bash "$root/host/stay-awake.sh" set "$name" "${T3_SANDBOX_STAY_AWAKE:-}"
     # An argument, not the environment, which sudo resets in as_incus.
     as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
     as_incus bash "$root/host/login.sh" "$name"

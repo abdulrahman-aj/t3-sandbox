@@ -50,6 +50,21 @@ else
   check "VMs are off: no KVM in the sandbox" "${fix}T3_SANDBOX_VMS= t3-sandbox up" \
     incus exec "$name" -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 fi
+# Retries because the service polls: a sandbox that just started waits up to
+# 30 seconds. WHO and WHAT are the first and sixth columns.
+# shellcheck disable=SC2329 # run by check
+inhibited() {
+  local _
+  for _ in $(seq 35); do
+    systemd-inhibit --list --no-legend --no-pager |
+      awk '$1 == "t3-sandbox" && $6 == "idle" { found = 1 } END { exit !found }' && return
+    sleep 1
+  done
+  return 1
+}
+if [[ ${T3_SANDBOX_STAY_AWAKE:-} != 0 ]]; then
+  check "The host doesn't sleep when idle" "${fix}t3-sandbox up, then systemctl status t3-sandbox-stay-awake" inhibited
+fi
 check "GitHub is signed in" "${fix}t3-sandbox up" as_agent 'gh auth status'
 check "Claude is signed in" "${fix}t3-sandbox up" as_agent 'claude auth status'
 check "Codex is signed in" "${fix}t3-sandbox up" as_agent 'codex login status'

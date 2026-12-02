@@ -201,6 +201,45 @@ in_vm incus exec test-sandbox -- su - agent -c 'bash /tmp/desktop-agent.sh'
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop stop
 in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session|xfconfd"'
 
+echo "== stay awake"
+# The service that the package (on NixOS, the module) installs holds a logind
+# idle inhibitor while the sandbox runs, without a login session: the VM has
+# none. Counted by WHO and WHAT, the first and sixth columns; fails if it
+# can't list them.
+inhibitors() {
+  local out
+  out=$(in_vm systemd-inhibit --list --no-legend --no-pager) || return 1
+  awk '$1 == "t3-sandbox" && $6 == "idle"' <<<"$out" | wc -l
+}
+# Polls: the service checks every 30 seconds.
+inhibitors_are() {
+  for _ in $(seq 120); do
+    [[ $(inhibitors) == "$1" ]] && return
+    sleep 1
+  done
+  echo "expected $1 idle inhibitors from t3-sandbox, found $(inhibitors)" >&2
+  in_vm systemctl status t3-sandbox-stay-awake --no-pager -n 30 || true
+  return 1
+}
+awake() { in_vm bash "$share/host/stay-awake.sh" set test-sandbox "$@"; }
+# T3_SANDBOX_STAY_AWAKE unset, 0, a typo, then 1.
+awake ''
+inhibitors_are 1
+awake 0
+inhibitors_are 0
+if awake off 2>/dev/null; then echo "accepted T3_SANDBOX_STAY_AWAKE=off" >&2; exit 1; fi
+awake 1
+inhibitors_are 1
+in_vm incus stop test-sandbox
+inhibitors_are 0
+in_vm incus start test-sandbox
+inhibitors_are 1
+# After a host reboot, Incus starts the sandbox (boot.autostart) and systemd
+# the service.
+incus restart "$vm"
+timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
+inhibitors_are 1
+
 echo "== disk cap"
 # Write 6 GiB and keep it only in a snapshot, then fill the sandbox until its
 # disk is full. Since before the pool existed, the host has lost at most the
