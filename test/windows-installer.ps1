@@ -17,7 +17,7 @@ function Invoke-Checked {
 }
 function Invoke-Install { Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\windows\install.ps1" -SetupOnly }
 function Invoke-InDistro { Invoke-Checked $wsl -d t3-sandbox -u root --exec @args }
-function Assert([bool]$ok, [string]$what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
+function Assert($ok, [string]$what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
 
 # Everything a re-run could change, including when the distro's systemd
 # started, which a needless restart of the distro would move.
