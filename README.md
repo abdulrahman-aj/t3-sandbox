@@ -260,3 +260,4 @@ the tag. The Packages workflow builds and waits for `abdulrahman-aj-release` to 
 only then does it sign, publish the GitHub Release and the pacman repo, and deploy the apt and dnf repos to Pages.
 The Repos workflow then installs it from the published repos on each distro (`make test-repos` does the same locally).
 Tags can't be moved or deleted; fix a bad release with a new version.
+
