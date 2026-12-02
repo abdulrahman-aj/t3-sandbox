@@ -41,10 +41,12 @@ sign_in() {
   # T3 says opencode 2.x is signed in whenever it lists models, and it lists
   # free ones with no key at all. So this checks for the key itself.
   if [[ $1 == opencode ]]; then
-    # Decided in the sandbox, so a failed incus exec (a stopped sandbox)
-    # reads as unknown rather than signed out.
+    # Decided in the sandbox, so a failed incus exec (a stopped sandbox) or
+    # opencode reads as unknown: only a listing without the key is signed out.
     seen=''
-    state=$(as_agent 'if opencode auth list 2>/dev/null | grep -q "OpenCode Go"; then echo authenticated; else echo unauthenticated; fi') ||
+    # shellcheck disable=SC2016 # expanded in the sandbox
+    state=$(as_agent 'list=$(opencode auth list 2>/dev/null) || exit 1
+      case $list in *"OpenCode Go"*) echo authenticated ;; *) echo unauthenticated ;; esac') ||
       state=unknown
     return 0
   fi
@@ -82,14 +84,11 @@ case $mode in
       describe "$agent"
       sign_in "$agent"
       [[ $state == authenticated ]] && continue
-      if [[ -n $command ]]; then commands+=("  $command"); else settings=$label; fi
+      if [[ -n $command ]]; then commands+=("Sign in to $label: run $command in a terminal in T3 (Ctrl+J in a thread on $name)."); else settings=$label; fi
     done
     echo
     [[ -z $settings ]] || echo "Sign in to $settings from $name's Settings → Providers in T3."
-    if ((${#commands[@]})); then
-      echo "In a terminal in T3 (Ctrl+J in a thread on $name), sign in with:"
-      printf '%s\n' "${commands[@]}"
-    fi
+    ((${#commands[@]} == 0)) || printf '%s\n' "${commands[@]}"
     ;;
   doctor)
     # Information only: sign-ins happen in T3, so a signed-out agent isn't
