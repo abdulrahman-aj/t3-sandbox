@@ -115,6 +115,22 @@ in_vm incus exec test-sandbox -- su - agent -c \
   { in_vm incus exec test-sandbox -- systemctl status docker containerd --no-pager -n 30; exit 1; }
 # The agent toolbox and its config, and the agent's PATH from every way in.
 in_vm bash /root/t3-sandbox/test/sandbox.sh test-sandbox
+# T3 runs without any Tailscale login, on loopback only, so Tailscale Serve is
+# its one way out. Retries while it starts.
+t3_on_loopback_only() {
+  local ip
+  in_vm incus exec test-sandbox -- curl -fsS -o /dev/null --retry 90 --retry-delay 2 --retry-all-errors \
+    --retry-max-time 180 http://127.0.0.1:3773/ ||
+    { in_vm incus exec test-sandbox -- su - agent -c 't3 service status; find ~/.t3 -name boot-service.log -exec tail -n 40 {} +'; return 1; }
+  for ip in $(in_vm incus exec test-sandbox -- hostname -I); do
+    [[ $ip != *:* ]] || ip="[$ip]"
+    if in_vm incus exec test-sandbox -- curl -s -o /dev/null --max-time 5 "http://$ip:3773/"; then
+      echo "T3 answers on $ip" >&2
+      return 1
+    fi
+  done
+}
+t3_on_loopback_only
 # T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.
@@ -163,6 +179,8 @@ in_vm incus restart test-sandbox
 # Boot work would skew the CPU measurement below.
 in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
 in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+# T3 comes back by itself, as after a host reboot.
+t3_on_loopback_only
 [[ $(cg memory.max) == 4294967296 && $(cg cpu.weight) == 100 ]]
 cpus_are 2
 # reset drops the overrides and applies the settings as they are now, also

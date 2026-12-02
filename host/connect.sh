@@ -40,7 +40,9 @@ if [[ -n $agent_config ]]; then
   as_agent 'make -C ~/agent-config install'
 fi
 
-# Background service on loopback, published to the tailnet over HTTPS: T3
-# refuses to link over plain http, and a pairing code is still the lock.
+# T3's background service (provision-user.sh installs it) stays on loopback,
+# published to the tailnet over HTTPS: T3 refuses to link over plain http, and
+# a pairing code is still the lock. `t3 up` turns LAN access and T3 Connect
+# off if anything turned them on.
 as_agent 't3 up --no-lan --no-connect --yes'
 as_agent 'tailscale serve --bg --https=443 http://127.0.0.1:3773'
