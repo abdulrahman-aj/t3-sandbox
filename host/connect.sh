@@ -7,10 +7,11 @@ name=${1:?usage: connect.sh NAME [AGENT_CONFIG]}
 agent_config=${2:-}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 
-# Separate assignments so a missing identity fails before any login instead of giving
-# the sandbox an empty one that Git rejects at commit time.
-git_name=$(git config user.name)
-git_email=$(git config user.email)
+# Checked before any login, so a missing identity fails here instead of giving the
+# sandbox an empty one that Git rejects at commit time. git config exits 1 when
+# the key is unset, which set -e would turn into an exit without this message.
+git_name=$(git config user.name || true)
+git_email=$(git config user.email || true)
 [[ -n $git_name && -n $git_email ]] || { echo "set git user.name and user.email on this host" >&2; exit 1; }
 
 # Joins the tailnet as its own device. Prints a login URL the first time.
