@@ -94,20 +94,21 @@ as_agent 'bash /usr/local/share/t3-sandbox/agy-note.sh'
 as_agent 't3 up --no-lan --no-connect --yes'
 as_agent 'tailscale serve --bg --https=443 http://127.0.0.1:3773'
 
-# The policy's inbound rule, which the outbound smoke check can't see: any
-# TCP connection to the HTTPS address counts, since T3 may still be starting.
-# Only a host on the tailnet can tell; without one (Tailscale off on this
-# host, or a WSL host's Windows), a failure here proves nothing.
+# The policy's inbound rule, which the outbound smoke check can't see. Only
+# a host on the tailnet can tell: without one (Tailscale off on this host, or
+# a WSL host's Windows), a failure here proves nothing.
 dns=$(ts_jq -r .Self.DNSName)
 url=https://${dns%.}/
-connects() { [[ $(curl -s -o /dev/null --connect-timeout 5 --max-time 10 -w '%{time_connect}' "$url") != 0.000000 ]]; }
 for _ in 1 2 3 4 5; do
-  connects && exit 0
+  status=0
+  bash "$(dirname "$0")/https-connects.sh" "$url" || status=$?
+  ((status == 0)) && exit 0
+  ((status == 1)) || break
   sleep 2
 done
-if tailscale status >/dev/null 2>&1; then
+if ((status == 1)) && tailscale status >/dev/null 2>&1; then
   echo "$url doesn't answer this host over the tailnet." >&2
   show_policy
   exit 1
 fi
-echo "Couldn't check $url from this host, which isn't on the tailnet. If it doesn't open on your devices, see $(dirname "$0")/tailnet-policy.md." >&2
+echo "Couldn't check $url from this host. If it doesn't open on your devices, see $(dirname "$0")/tailnet-policy.md." >&2

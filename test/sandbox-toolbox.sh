@@ -81,17 +81,28 @@ opencode_note() { opencode debug config | jq -e --arg n "$note" '[.. | strings] 
 check note-opencode opencode_note
 check note-claude cmp /etc/claude-code/CLAUDE.md "$note"
 check note-agy cmp ~/.gemini/GEMINI.md "$note"
+# A home ($1) whose GEMINI.md links to the user's own, with mode $2.
+agy_home() {
+  mkdir -p "$1/.gemini" "$1/config" && echo 'my own rule' >"$1/config/GEMINI.md" &&
+    chmod "$2" "$1/config/GEMINI.md" && ln -s ../config/GEMINI.md "$1/.gemini/GEMINI.md"
+}
+agy_note() { HOME=$1 bash /usr/local/share/t3-sandbox/agy-note.sh; }
 # A GEMINI.md the user has keeps its text, stays a link, and holds the note
 # once however often provisioning runs.
-agy_keeps_own() (
-  export HOME=$tmp/agy-home
-  mkdir -p "$HOME/.gemini" "$HOME/config" && echo 'my own rule' >"$HOME/config/GEMINI.md"
-  ln -s ../config/GEMINI.md "$HOME/.gemini/GEMINI.md"
-  bash /usr/local/share/t3-sandbox/agy-note.sh && bash /usr/local/share/t3-sandbox/agy-note.sh &&
-    [[ -L $HOME/.gemini/GEMINI.md ]] && grep -qx 'my own rule' "$HOME/config/GEMINI.md" &&
-    [[ $(grep -cxF "$(head -n1 "$note")" "$HOME/config/GEMINI.md") == 1 ]]
-)
+agy_keeps_own() {
+  local h=$tmp/agy-own
+  agy_home "$h" 0644 && agy_note "$h" && agy_note "$h" && [[ -L $h/.gemini/GEMINI.md ]] &&
+    grep -qx 'my own rule' "$h/config/GEMINI.md" &&
+    [[ $(grep -cxF "$(head -n1 "$note")" "$h/config/GEMINI.md") == 1 ]]
+}
 check note-agy-own-gemini agy_keeps_own
+# A read-only one (a home-manager dotfile, say) is left as it is, and
+# provisioning goes on.
+agy_read_only() {
+  local h=$tmp/agy-ro
+  agy_home "$h" 0444 && agy_note "$h" && [[ $(<"$h/config/GEMINI.md") == 'my own rule' ]]
+}
+check note-agy-read-only agy_read_only
 
 cd ~ && rm -rf "$tmp"
 if ((${#failed[@]})); then

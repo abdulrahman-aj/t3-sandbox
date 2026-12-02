@@ -14,19 +14,23 @@ gemini=~/.gemini/GEMINI.md
 begin='<!-- t3-sandbox: the sandbox note, rewritten by each t3-sandbox up -->'
 end='<!-- end of the t3-sandbox note -->'
 
+# The note is optional, so nothing here fails provisioning: a file it can't
+# write (a read-only dotfile, say) is left untouched.
+skip() { echo "Didn't add the sandbox note for agy: $1" >&2; exit 0; }
+
 if [[ $(readlink "$gemini") == "$note" ]] || [[ ! -e $gemini && ! -L $gemini ]]; then
-  mkdir -p ~/.gemini
-  ln -sfn "$note" "$gemini"
+  { mkdir -p ~/.gemini && ln -sfn "$note" "$gemini"; } 2>/dev/null || skip "can't create $gemini"
   exit 0
 fi
 # A broken link: writing through it would create a file wherever it points.
-[[ -e $gemini ]] || { echo "$gemini is a broken link, so agy won't see $note" >&2; exit 0; }
-# Written through, so a link to the user's file stays a link.
-{
+[[ -e $gemini ]] || skip "$gemini is a broken link"
+[[ -w $gemini ]] || skip "$gemini isn't writable"
+# Read in full first, since writing truncates the file. Written through, so
+# a link to the user's file stays a link.
+content=$(
   awk -v b="$begin" -v e="$end" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' "$gemini"
   printf '%s\n' "$begin"
   cat "$note"
   printf '%s\n' "$end"
-} >"$gemini.t3-sandbox"
-cat "$gemini.t3-sandbox" >"$gemini"
-rm "$gemini.t3-sandbox"
+)
+printf '%s\n' "$content" >"$gemini"

@@ -20,6 +20,9 @@
           packages = with nixpkgs.legacyPackages.${system}; [
             gnumake
             shellcheck
+            # make check's tests
+            curl
+            python3
             # make packages, and the release workflow's signing and repos
             nfpm
             apt
