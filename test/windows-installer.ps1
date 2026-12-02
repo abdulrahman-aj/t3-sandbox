@@ -40,10 +40,14 @@ Assert ((Invoke-Checked $wsl -d t3-sandbox --exec id -un) -eq 'agent') 'agent is
 Assert ((Invoke-InDistro cat /sys/class/net/eth0/mtu) -eq '1340') 'eth0 MTU is 1340'
 Assert ((Invoke-InDistro cat /home/agent/.config/t3-sandbox/config) -match "^T3_SANDBOX_NAME=$($env:COMPUTERNAME.ToLower())-win-sandbox$") 'the config names the sandbox'
 Assert ((Invoke-Checked "$dir\bin\t3-sandbox.cmd" version) -match '^t3-sandbox ') 'the t3-sandbox command reaches the distro'
-# Byte for byte, apart from a Windows checkout's CRs: piping can add a BOM.
-$sent = (Get-Content -Raw "$root\windows\distro-setup.sh") -replace "`r", ''
+# Byte for byte, apart from a Windows checkout's CRs and the line end that
+# piping appends: piping can also add a BOM and CRs, which must not arrive.
+$sent = ((Get-Content -Raw "$root\windows\distro-setup.sh") -replace "`r", '') + "`n"
 $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($sent))) -replace '-', ''
-Assert ((Invoke-InDistro sha256sum /var/tmp/t3-sandbox-setup.sh) -match "^$sha " ) 'distro-setup.sh reaches the distro intact'
+if ((Invoke-InDistro sha256sum /var/tmp/t3-sandbox-setup.sh) -notmatch "^$sha ") {
+  Invoke-InDistro sh -c 'head -c 32 /var/tmp/t3-sandbox-setup.sh | od -c; tail -c 32 /var/tmp/t3-sandbox-setup.sh | od -c'
+}
+Assert ((Invoke-InDistro sha256sum /var/tmp/t3-sandbox-setup.sh) -match "^$sha ") 'distro-setup.sh reaches the distro intact'
 
 $before = Get-State
 Invoke-Install
