@@ -61,11 +61,12 @@ case $mode in
       # Not grep -q: pipefail would fail the pipeline if opencode got SIGPIPE.
       if [[ -z $sandbox_go ]] && command -v opencode >/dev/null &&
         opencode auth list 2>/dev/null | grep 'OpenCode Go' >/dev/null; then
-        # On failure, the lines below say how to sign in instead.
-        if opencode auth export 'OpenCode Go' | incus exec "$name" -- su - agent -c 'opencode auth import' >/dev/null; then
+        # The import reports its count on stderr, so that's shown only on
+        # failure. Then the lines below say how to sign in instead.
+        if err=$(opencode auth export 'OpenCode Go' | incus exec "$name" -- su - agent -c 'opencode auth import' 2>&1 >/dev/null); then
           sandbox_go=1
         else
-          echo "Couldn't copy this host's OpenCode Go key" >&2
+          echo "Couldn't copy this host's OpenCode Go key: $err" >&2
         fi
       fi
     fi
