@@ -10,8 +10,20 @@ echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
 sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
 
+# The packages download into a directory the workflow caches between runs: a
+# runner's Ubuntu mirror sometimes serves them at under 100 kB/s, which once
+# took 13 minutes. autoclean drops versions the mirror no longer has, so the
+# cache doesn't grow with each update.
+debs=$HOME/.cache/ci-apt
+mkdir -p "$debs/partial"
 sudo apt-get update -q
-sudo apt-get install -yq incus qemu-system-x86 ovmf
+install() { sudo apt-get install -yq -o Dir::Cache::archives="$debs" incus qemu-system-x86 ovmf; }
+# apt trusts a cached deb whose size matches, so a damaged one fails dpkg on
+# every run that restores it. Retrying once with an empty cache downloads afresh.
+install || { sudo rm -f "$debs"/*.deb; install; }
+sudo apt-get autoclean -q -o Dir::Cache::archives="$debs"
+# apt's lock file is root-only, which the cache upload can't read.
+sudo rm -rf "$debs/lock" "$debs/partial"
 sudo incus admin init --auto
 # Docker's FORWARD policy drops traffic from Incus's bridge.
 sudo iptables -P FORWARD ACCEPT
