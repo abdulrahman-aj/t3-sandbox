@@ -55,5 +55,21 @@ in
     networking.firewall.trustedInterfaces = [ "incusbr0" ];
     users.users.${cfg.user}.extraGroups = [ "incus-admin" ];
     environment.systemPackages = [ cfg.package ];
+    # package/t3-sandbox-stay-awake.service, which the other distros' packages
+    # install, with store paths.
+    systemd.services.t3-sandbox-stay-awake = {
+      description = "Keep the host awake while a t3-sandbox runs";
+      after = [ "incus.service" ];
+      wantedBy = [ "multi-user.target" ];
+      path = [
+        config.virtualisation.incus.clientPackage
+        pkgs.bash
+        pkgs.gawk
+      ];
+      serviceConfig = {
+        ExecStart = "${pkgs.bash}/bin/bash ${cfg.package}/share/t3-sandbox/host/stay-awake.sh watch";
+        Restart = "on-failure";
+      };
+    };
   };
 }

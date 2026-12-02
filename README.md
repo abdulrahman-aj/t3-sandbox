@@ -51,7 +51,8 @@ t3-sandbox.nixosModules.default
 The module turns on nftables, which Incus on NixOS requires.
 
 **From a checkout:** `make install` puts `t3-sandbox` in `~/.local/bin`. It needs Incus's dependencies, which
-`t3-sandbox up` installs, plus `gh`, `git` and `curl`.
+`t3-sandbox up` installs, plus `gh`, `git` and `curl`. It doesn't install the system service that keeps the host
+[awake](#staying-awake).
 
 Each install includes tab completion for bash, fish and zsh. Bash needs the `bash-completion` package, which
 Arch leaves optional. After `make install`, zsh needs `fpath+=(~/.local/share/zsh/site-functions)` before
@@ -100,6 +101,7 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_MEMORY` | `16GiB` | The sandbox's memory limit (see [Limits](#limits)) |
 | `T3_SANDBOX_CPUS` | `all` | How many of the host's CPUs the sandbox may use |
 | `T3_SANDBOX_CPU_PRIORITY` | `low` | `low` lets the host's own programs take the CPU first; `normal` shares it evenly |
+| `T3_SANDBOX_STAY_AWAKE` | `1` | `0` lets the host sleep when idle while the sandbox runs (see [Staying awake](#staying-awake)) |
 
 The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
 `/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on
@@ -148,6 +150,24 @@ including the ones you take, is deleted after two weeks. Snapshots are copy-on-w
 since, and that counts toward the storage limit. A full sandbox can't be snapshotted, because Incus writes each
 snapshot's config into the sandbox's disk. If it runs out of space, `t3-sandbox restore` lists the snapshots and
 `incus snapshot delete <sandbox> <snapshot>` frees what one holds.
+
+### Staying awake
+
+A host that sleeps takes the sandbox off the tailnet until someone wakes it. So while the sandbox runs, a system
+service holds a logind idle inhibitor, which stops the host from sleeping when idle. You can still put it to sleep
+from the menu, the lid or the power button, and your power settings stay as they are. `systemd-inhibit --list`
+shows the inhibitor with `t3-sandbox` as its owner. The service checks every 30 seconds, so the inhibitor appears
+within 30 seconds of the sandbox starting. It goes away as quickly when the sandbox stops, when `destroy` deletes it
+and when `uninstall` removes the package. After a reboot, the sandbox starts by itself and the inhibitor comes back
+with it.
+
+Set `T3_SANDBOX_STAY_AWAKE=0` and run `t3-sandbox up` to let the host sleep when idle. The package installs and
+enables the service, `t3-sandbox-stay-awake`; on NixOS the module does. The service runs as root, so logind allows
+the inhibitor without polkit or a login session. `t3-sandbox doctor` checks that the inhibitor is there.
+
+logind's own `IdleAction` honors the inhibitor. A desktop that suspends on its own idle timer honors it only if
+it checks logind's inhibitors first, and not every desktop does. If the host still sleeps, turn off your desktop's
+automatic suspend.
 
 ### Limits
 

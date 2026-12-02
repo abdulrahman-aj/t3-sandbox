@@ -117,8 +117,21 @@ The task's logon type decides whether the user types a password:
 - At logon, if pre-login start doesn't work at all. No password, but the sandbox waits for a login.
 
 Anything that runs `wsl --shutdown`, such as Docker Desktop or a WSL update, stops the sandbox until the next boot or
-a manual `t3-sandbox up`. Windows' default sleep timer also takes it offline while the PC is idle, and WSL's clock
-can drift after sleep, which breaks TLS until it resyncs.
+a manual `t3-sandbox up`.
+
+Windows' default sleep timer would take the sandbox offline whenever the PC is idle, so the start-at-boot task keeps
+the PC awake, as the stay-awake service does on Linux. While the distro runs, the task holds
+`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`. That blocks idle sleep only: the display still turns
+off on its timer, and sleep from the Start menu, the lid or the power button still works. The flag lasts only while
+the thread that set it runs, so the task stays running and checks every minute that the distro still runs, instead
+of starting it and exiting. It needs no run-time limit, since Task Scheduler stops a task after 3 days by default.
+Its request shows in `powercfg /requests`. `T3_SANDBOX_STAY_AWAKE=0` in the distro's
+`~/.config/t3-sandbox/config` turns it off, as on Linux; the task reads that file through `wsl.exe`.
+
+Staying awake also avoids a failure that a spike on 2026-12-02 found. After the Windows machine slept and woke,
+tailscaled in the sandbox couldn't reach Tailscale's control plane: its requests timed out after 2 minutes, so Serve
+couldn't get its TLS certificate and HTTPS failed. It recovered only after `systemctl restart tailscaled` in the
+sandbox. Manual sleep can still cause it. WSL's clock can also drift after sleep, which breaks TLS until it resyncs.
 
 ## VMs inside the sandbox
 
@@ -215,7 +228,8 @@ for turning on Virtual Machine Platform there.
    then `incus launch --vm` in the distro, then the repo's host test inside the sandbox with `T3_SANDBOX_VMS=1`.
    Record the CPU vendor and time a VM boot against the same machine's Linux boot.
 2. **Lifecycle gate.** Cold boot without logging in, with the S4U task, and reach T3 over HTTPS from another device.
-   Log in, log out, sleep and resume, and check again. Leave it for 24 hours.
+   Log in, log out, sleep and resume, and check again. Leave it for 24 hours, idle, with Windows' default sleep
+   timer: it must not sleep, the display must turn off, and `powercfg /requests` must list the task.
 3. **Unchanged scripts.** A full `t3-sandbox up`, then `doctor` with Windows' Tailscale off. Also the kernel modules
    check in `setup.sh`, the btrfs loop pool, nftables, AppArmor (the WSL kernel doesn't enable it by default), and the
    sandbox's timezone, so nightly jobs run at local night.
@@ -236,3 +250,6 @@ If gate 1 or 2 fails, try the Hyper-V fallback on the same machine before giving
 
 - Store a Tailscale auth key to skip the login, or keep the manual login?
 - Should `t3-sandbox pause` exist on Windows, given CPU priority doesn't help there?
+- Should the installer add a resume hook, such as a task on Windows' wake event, that restarts tailscaled in the
+  sandbox? Manual sleep still leaves tailscaled unable to reach the control plane (see
+  [Keeping it running](#keeping-it-running)).

@@ -40,3 +40,14 @@ contents:
     packager: archlinux
   - src: LICENSE
     dst: /usr/share/licenses/t3-sandbox/LICENSE
+  - src: package/t3-sandbox-stay-awake.service
+    dst: /usr/lib/systemd/system/t3-sandbox-stay-awake.service
+# Enable the stay-awake service (host/stay-awake.sh) on install. pacman runs
+# post_upgrade instead of post_install on upgrades; dpkg and rpm run the same
+# script for both.
+scripts:
+  postinstall: package/postinstall.sh
+  preremove: package/preremove.sh
+archlinux:
+  scripts:
+    postupgrade: package/postinstall.sh
