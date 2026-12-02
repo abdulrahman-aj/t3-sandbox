@@ -49,10 +49,19 @@ in
         }
       ];
     };
-    # Incus on NixOS requires nftables, and the sandbox needs DHCP and DNS
-    # from its bridge.
+    # Incus on NixOS requires nftables, and instances need DHCP and DNS from
+    # their bridge. The sandbox's own (host/create.sh) gets only those, so the
+    # host's firewall keeps it off other services too, even if the bridge
+    # isn't create.sh's.
     networking.nftables.enable = true;
     networking.firewall.trustedInterfaces = [ "incusbr0" ];
+    networking.firewall.interfaces.t3-sandbox = {
+      allowedUDPPorts = [
+        53
+        67
+      ];
+      allowedTCPPorts = [ 53 ];
+    };
     users.users.${cfg.user}.extraGroups = [ "incus-admin" ];
     environment.systemPackages = [ cfg.package ];
     # package/t3-sandbox-stay-awake.service, which the other distros' packages
