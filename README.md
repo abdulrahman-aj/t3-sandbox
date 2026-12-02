@@ -276,7 +276,7 @@ sandbox already shares the host's kernel, so this adds to the kernel code an age
 kind of risk.
 
 Provisioning doesn't install Incus in the sandbox. Install it there with
-`sudo apt install incus ovmf qemu-utils qemu-system-modules-spice`: QEMU only recommends the last three, the VM
+`sudo apt install incus ovmf qemu-utils qemu-system-modules-spice`: QEMU merely recommends the last three, the VM
 firmware, disk tools and display module, and Incus can't start a VM without them, so an install that skips
 recommends needs them named. Incus in the sandbox also needs two changes to its defaults. Create its bridge with
 `incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false`, because an unprivileged container can't
