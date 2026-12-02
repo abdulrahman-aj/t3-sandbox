@@ -23,6 +23,13 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
 - [ ] **Windows hosts.** A sandbox for when a dual-boot PC runs Windows: WSL2 with a Debian distro running the
   Linux package, set up by one PowerShell command. Design and spike plan in [docs/windows.md](docs/windows.md);
   it ships only if a real Windows 11 machine passes the KVM and start-at-boot gates.
+- [ ] **One sandbox for both boots.** On a dual-boot PC, the same sandbox could start under Linux and under
+  Windows, with the same files, T3 history, Tailscale identity and URL. Running agent turns would still stop at each
+  reboot: resuming memory across hypervisors needs the same QEMU build and CPU features on both sides. Design: the
+  Incus storage pool lives in a VHDX on the Windows partition; Windows attaches it to WSL with
+  `wsl --mount --vhd ... --bare`, Linux with `qemu-nbd`, and each side imports the sandbox with `incus admin recover`.
+  Needs a clean stop before each reboot, Windows Fast Startup and hibernation off, and a way to carry settings changed
+  on one side to the other. Deferred until the Windows sandbox passes its gates in [docs/windows.md](docs/windows.md).
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
   including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.
