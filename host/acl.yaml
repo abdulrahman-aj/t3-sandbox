@@ -1,0 +1,18 @@
+# Keeps the sandbox off the host and the networks around it. Applied to the
+# sandbox's own bridge (create.sh), where Incus lets DHCP and DNS to the
+# bridge through ahead of any ACL. Tailscale keeps working: it reaches peers
+# through public addresses and DERP, and tailnet addresses route over its
+# own interface inside the sandbox, not this bridge.
+description: Rejects private destinations from the t3-sandbox
+config:
+  # Marks it as create.sh's.
+  user.t3-sandbox: "true"
+egress:
+  # Private ranges (RFC 1918), link-local, and CGNAT, which holds tailnet
+  # addresses: the host would route those into its own tailnet connection
+  # whenever the sandbox's Tailscale is down. Reject, not drop, so
+  # connections fail at once instead of hanging until they time out.
+  - action: reject
+    destination: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10
+    # Incus 6.0 (Debian 13's) requires it.
+    state: enabled

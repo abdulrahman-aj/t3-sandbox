@@ -24,5 +24,30 @@ contents:
     dst: /usr/share/t3-sandbox/host
   - src: sandbox/
     dst: /usr/share/t3-sandbox/sandbox
+  - src: completions/t3-sandbox.bash
+    dst: /usr/share/bash-completion/completions/t3-sandbox
+  - src: completions/t3-sandbox.fish
+    dst: /usr/share/fish/vendor_completions.d/t3-sandbox.fish
+  # Debian's zsh looks in vendor-completions; the others in site-functions.
+  - src: completions/_t3-sandbox
+    dst: /usr/share/zsh/vendor-completions/_t3-sandbox
+    packager: deb
+  - src: completions/_t3-sandbox
+    dst: /usr/share/zsh/site-functions/_t3-sandbox
+    packager: rpm
+  - src: completions/_t3-sandbox
+    dst: /usr/share/zsh/site-functions/_t3-sandbox
+    packager: archlinux
   - src: LICENSE
     dst: /usr/share/licenses/t3-sandbox/LICENSE
+  - src: package/t3-sandbox-stay-awake.service
+    dst: /usr/lib/systemd/system/t3-sandbox-stay-awake.service
+# Enable the stay-awake service (host/stay-awake.sh) on install. pacman runs
+# post_upgrade instead of post_install on upgrades; dpkg and rpm run the same
+# script for both.
+scripts:
+  postinstall: package/postinstall.sh
+  preremove: package/preremove.sh
+archlinux:
+  scripts:
+    postupgrade: package/postinstall.sh

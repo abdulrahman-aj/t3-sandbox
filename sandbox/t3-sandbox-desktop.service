@@ -1,0 +1,18 @@
+# The on-demand desktop, as a user service of the agent user: started by
+# t3-sandbox-desktop, never at boot, so nothing runs while it's unused.
+[Unit]
+Description=t3-sandbox desktop (XFCE on display :1, noVNC on the tailnet)
+
+[Service]
+Type=notify
+# The session script reports ready from a child process.
+NotifyAccess=all
+# Holds the VNC password; private, and deleted when the desktop stops.
+RuntimeDirectory=t3-sandbox-desktop
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/share/t3-sandbox/desktop-session.sh
+# Adds and removes the tailnet path (/desktop) here, so it follows the
+# desktop however it stops, logging out of XFCE included. "-": the desktop
+# still works locally without it, and t3-sandbox-desktop reports it.
+ExecStartPost=-/usr/local/share/t3-sandbox/desktop.sh _publish
+ExecStopPost=-/usr/local/share/t3-sandbox/desktop.sh _stopped

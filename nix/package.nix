@@ -20,6 +20,7 @@ stdenvNoCC.mkDerivation {
     fileset = lib.fileset.unions [
       ../Makefile
       ../bin
+      ../completions
       ../host
       ../sandbox
     ];

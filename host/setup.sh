@@ -64,14 +64,13 @@ systemctl enable --now incus.socket incus.service
 usermod -aG incus-admin "$user"
 
 # btrfs for copy-on-write snapshots: each one costs only what changed after
-# it. A btrfs root holds the pool directly, growing as needed. Elsewhere
-# Incus formats a sparse file as btrfs; it grows as used, up to POOL_SIZE.
+# it. Incus formats a sparse file as btrfs; it grows as used, up to
+# POOL_SIZE, so the sandbox and its snapshots can't fill the host's disk.
+# Also on a btrfs host: a pool straight on its filesystem has no limit but a
+# btrfs quota, which must be enabled for the whole filesystem and doesn't
+# count data that only snapshots keep.
 if ! incus storage show default >/dev/null 2>&1; then
-  if [[ $(findmnt -no FSTYPE --target /var/lib) == btrfs ]]; then
-    incus storage create default btrfs source=/var/lib/incus/storage-pools/default
-  else
-    incus storage create default btrfs size="$pool_size"
-  fi
+  incus storage create default btrfs size="$pool_size" </dev/null
 fi
 # Preseeding an initialised daemon would try to recreate the bridge. JSON so
 # nix/module.nix can read it too; Incus parses it as YAML.
