@@ -87,6 +87,8 @@ cmd=${1:-help}
 shift || true
 case $cmd in
   up)
+    # Before anything changes, so a typo doesn't cost a full provisioning pass.
+    bash "$root/host/stay-awake.sh" check "${T3_SANDBOX_STAY_AWAKE:-}"
     # Host setup only until its last step (the bridge) exists, so a repair
     # needs no sudo and an interrupted setup runs again. Probed with the
     # group, which a NixOS rebuild grants before the shell has it.

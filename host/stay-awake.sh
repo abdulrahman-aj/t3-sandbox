@@ -4,7 +4,8 @@
 # only a logind idle inhibitor, which desktops and logind's IdleAction check
 # before they suspend an idle machine.
 #
-# Usage: stay-awake.sh set NAME [1|0]  (for `t3-sandbox up`: T3_SANDBOX_STAY_AWAKE)
+# Usage: stay-awake.sh check [1|0]     (for `t3-sandbox up`, before it changes anything)
+#        stay-awake.sh set NAME [1|0]  (for `t3-sandbox up`: T3_SANDBOX_STAY_AWAKE)
 #        stay-awake.sh watch           (for t3-sandbox-stay-awake.service)
 #
 # The setting lives on the instance, so the system service, which runs as
@@ -29,14 +30,20 @@ running() {
     awk -F, '$1 == "RUNNING" && $2 == "true" { found = 1 } END { exit !found }'
 }
 
+# The instance key's value for a setting, or an error.
+value() {
+  case $1 in
+    '' | 1) echo true ;;
+    0) echo false ;;
+    *) echo "T3_SANDBOX_STAY_AWAKE=$1: expected 1 or 0" >&2; return 1 ;;
+  esac
+}
+
 case ${1-} in
+  check) value "${2-}" >/dev/null ;;
   set)
     name=${2:?usage: stay-awake.sh set NAME [1|0]}
-    case ${3-} in
-      '' | 1) on=true ;;
-      0) on=false ;;
-      *) echo "T3_SANDBOX_STAY_AWAKE=$3: expected 1 or 0" >&2; exit 1 ;;
-    esac
+    on=$(value "${3-}")
     incus config set "$name" "$key=$on"
     ;;
   watch)
@@ -54,7 +61,7 @@ case ${1-} in
     ;;
   hold) while running; do sleep "$every"; done ;;
   *)
-    echo "usage: stay-awake.sh set NAME [1|0] | watch" >&2
+    echo "usage: stay-awake.sh check [1|0] | set NAME [1|0] | watch" >&2
     exit 2
     ;;
 esac
