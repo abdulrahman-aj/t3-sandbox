@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -34,6 +36,17 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD origin/main
           test "v$(sed -n 's/^version=//p' bin/t3-sandbox)" = "$GITHUB_REF_NAME"
+      # The host tests take about 10 minutes and test none of these files, so a
+      # pull request that changes only them skips the tests. Pushes always run them.
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE" ] && ! git diff --name-only "$BASE" HEAD | grep -qvE '^(docs/.*|README\.md|TODO\.md|LICENSE)$'; then
+            echo code=false >> "$GITHUB_OUTPUT"
+          else
+            echo code=true >> "$GITHUB_OUTPUT"
+          fi
       - run: nix develop -c make check packages
       - run: nix build --no-link
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -46,6 +59,7 @@ jobs:
   # sandbox's ~500 MB of tools far faster than a home connection does.
   host:
     needs: build
+    if: needs.build.outputs.code == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
