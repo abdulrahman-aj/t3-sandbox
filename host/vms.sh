@@ -54,9 +54,12 @@ done
 # Each time the sandbox boots, Ubuntu's udev and tmpfiles rules reset kvm and
 # vhost-vsock to 0660 group kvm (vsock stays 0666), so the agent user needs
 # that group. Processes already running, such as the user manager that runs
-# T3, lack it, but until the next boot the devices are 0666, and that boot
-# starts them afresh. Left in the group when VMs are off: without the devices
-# it grants nothing.
-[[ $vms != 1 ]] || incus exec "$name" -- usermod -aG kvm agent
+# T3, keep their old groups until the sandbox restarts. Devices added just now
+# are 0666 until then, but ones there before the last boot aren't. Left in
+# the group when VMs are off: without the devices it grants nothing.
+if [[ $vms == 1 && " $(incus exec "$name" -- id -nG agent) " != *" kvm "* ]]; then
+  incus exec "$name" -- usermod -aG kvm agent
+  [[ -n $added ]] || echo "VMs are on, but T3's agents get KVM only after a restart: incus restart $name"
+fi
 # Incus checks for KVM once, when its daemon starts.
 [[ -z $added ]] || echo "VMs are on. If Incus already runs in $name, restart it there: sudo systemctl restart incus"
