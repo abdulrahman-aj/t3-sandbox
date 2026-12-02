@@ -6,6 +6,10 @@ set -uo pipefail # no -e: a failed check must not hide the ones after it
 name=${1:?usage: doctor.sh NAME AGENTS}
 agents=${2:?usage: doctor.sh NAME AGENTS}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
+# Under the agent's user manager, as T3 and its agents run: unlike a fresh
+# login, it keeps the groups it started with.
+# shellcheck disable=SC2329 # run by check
+as_service() { as_agent "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$1")"; }
 # Fixes repeat a non-default name, so following them acts on this sandbox.
 fix=${T3_SANDBOX_NAME:+T3_SANDBOX_NAME=$(printf %q "$T3_SANDBOX_NAME") }
 
@@ -45,8 +49,9 @@ check "Updated in the last two days" "${fix}t3-sandbox update" \
 # the node is missing or the container's device rules deny it.
 if [[ ${T3_SANDBOX_VMS:-} == 1 ]]; then
   # shellcheck disable=SC2016 # expanded in the sandbox
-  check "VMs are on: KVM and vsock work in the sandbox" "${fix}T3_SANDBOX_VMS=1 t3-sandbox up" \
-    as_agent 'for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+  check "VMs are on: KVM and vsock work for T3's agents" \
+    "${fix}T3_SANDBOX_VMS=1 t3-sandbox up, then incus restart $(printf %q "$name")" \
+    as_service 'for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 else
   check "VMs are off: no KVM in the sandbox" "${fix}T3_SANDBOX_VMS= t3-sandbox up" \
     incus exec "$name" -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'

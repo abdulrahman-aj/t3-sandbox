@@ -41,7 +41,7 @@ for dev in "${devices[@]}"; do
   has=
   [[ $'\n'$present$'\n' == *$'\n'$key:[[:space:]]* ]] && has=1
   if [[ $vms == 1 && -z $has ]]; then
-    # 0666 as on the host, so the agent user can use KVM without root. Not
+    # 0666, so the agent user can use it at once, without root. Not
     # required: if the host loses the device (virtualization turned off in
     # the firmware), the sandbox still starts, and `up` can still turn VMs
     # off.
@@ -51,5 +51,15 @@ for dev in "${devices[@]}"; do
     incus config device remove "$name" "$key" >/dev/null
   fi
 done
+# Each time the sandbox boots, Ubuntu's udev and tmpfiles rules reset kvm and
+# vhost-vsock to 0660 group kvm (vsock stays 0666), so the agent user needs
+# that group. Processes already running, such as the user manager that runs
+# T3, keep their old groups until the sandbox restarts. Devices added just now
+# are 0666 until then, but ones there before the last boot aren't. Left in
+# the group when VMs are off: without the devices it grants nothing.
+if [[ $vms == 1 && " $(incus exec "$name" -- id -nG agent) " != *" kvm "* ]]; then
+  incus exec "$name" -- usermod -aG kvm agent
+  [[ -n $added ]] || echo "VMs are on, but T3's agents get KVM only after a restart: incus restart $name"
+fi
 # Incus checks for KVM once, when its daemon starts.
 [[ -z $added ]] || echo "VMs are on. If Incus already runs in $name, restart it there: sudo systemctl restart incus"

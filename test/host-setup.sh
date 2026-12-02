@@ -176,10 +176,22 @@ fi
 in_vm bash "$share/host/vms.sh" test-sandbox 1
 in_vm bash "$share/host/vms.sh" test-sandbox 1
 in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
-in_vm incus exec test-sandbox -- su - agent -c \
-  '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'
-# shellcheck disable=SC2016 # expanded in the sandbox
-in_vm incus exec test-sandbox -- su - agent -c 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+# Its arguments run a shell command, given last, as the agent user.
+vms_work() {
+  "$@" '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'
+  # shellcheck disable=SC2016 # expanded in the sandbox
+  "$@" 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+}
+as_agent() { in_vm incus exec test-sandbox -- su - agent -c "$1"; }
+vms_work as_agent
+# Booting resets the devices' modes and owners. Checked from a login and from
+# the agent's user manager, which T3 and its agents run under.
+in_vm incus restart test-sandbox
+in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
+in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+vms_work as_agent
+as_agent_service() { as_agent "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$1")"; }
+vms_work as_agent_service
 in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm bash "$share/host/vms.sh" test-sandbox ''
 in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
