@@ -26,9 +26,10 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   Linux package, set up by one PowerShell command. Design and spike plan in [docs/windows.md](docs/windows.md);
   it ships only if a real Windows 11 machine passes the KVM and start-at-boot gates.
 - [ ] **Fresh-setup walkthrough.** CI can't run `t3-sandbox up` end to end, because its Tailscale and GitHub
-  logins need a person. Before the next release, the maintainer sets up a sandbox on a fresh machine, from installing the
-  package to signing in every agent in T3. It passes only when they're satisfied with how smooth that was; each
-  rough spot becomes a fix or an entry here.
+  logins need a person. So the maintainer sets up a sandbox on a fresh machine, from installing the package to
+  signing in every agent in T3: once on Linux, now that agents sign in from T3, and once on Windows when its
+  installer exists. Each run passes only when they're satisfied with how smooth it was; each rough spot becomes a fix
+  or an entry here.
 - [ ] **Windows installer findings.** Found while setting up a sandbox on Windows 11 by hand.
   [docs/windows.md](docs/windows.md) should take them in before the installer is built:
   - Turn on Virtual Machine Platform with DISM, and install WSL from its MSI on GitHub, instead of `wsl --install`.
