@@ -209,7 +209,9 @@ marks a limit set with `t3-sandbox limits`, and a `!` marks a setting that chang
 The memory limit is a ceiling, not a reservation: memory the sandbox doesn't use stays with the host. A limit
 below the sandbox's use makes the kernel drop the sandbox's file cache. Below what its processes hold, the kernel
 would kill processes in the sandbox, maybe T3 or an agent, until the rest fits. So `t3-sandbox limits` refuses
-such a limit and says how much the sandbox needs; stop some work in the sandbox first or pick a bigger value.
+such a limit and says how much the sandbox needs; stop some work in the sandbox first or pick a bigger value. The
+rest of that command doesn't apply either, as with any refused argument. To take load off the host while the
+sandbox holds its memory, lower `cpus` on its own, which applies at once and kills nothing.
 
 `cpus=4` pins the sandbox to 4 of the host's CPUs, and `nproc` in the sandbox says 4, so builds size themselves
 to it.
@@ -273,7 +275,10 @@ doesn't. The KVM code in the host's kernel then becomes reachable from the sandb
 sandbox already shares the host's kernel, so this adds to the kernel code an agent can reach without changing the
 kind of risk.
 
-Incus in the sandbox needs two changes to its defaults. Create its bridge with
+Provisioning doesn't install Incus in the sandbox. Install it there with
+`sudo apt install incus ovmf qemu-utils qemu-system-modules-spice`: QEMU only recommends the last three, the VM
+firmware, disk tools and display module, and Incus can't start a VM without them, so an install that skips
+recommends needs them named. Incus in the sandbox also needs two changes to its defaults. Create its bridge with
 `incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false`, because an unprivileged container can't
 add one of its firewall rules. On a host with AppArmor, such as Ubuntu, also run
 `incus profile set default raw.apparmor=signal,`. There, each VM's AppArmor profile stacks with the container's,
