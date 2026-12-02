@@ -157,6 +157,38 @@ function Add-ToPath([string]$folder) {
   Write-Host "    added $folder to your PATH"
 }
 
+# For both tasks. No time limit: the boot task runs until shutdown, and Task
+# Scheduler stops tasks after 3 days by default. Its default also keeps a
+# task from starting, or stops it, on battery, which would skip a laptop's
+# resume or boot start.
+function Get-TaskSetting {
+  New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+}
+
+# Whether the boot task's log says it started the distro at or after SINCE.
+function Test-TaskStarted([datetime]$since) {
+  $log = Join-Path $dir 'keep-running.log'
+  $line = if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match '^(\S+) started t3-sandbox$' } | Select-Object -Last 1 }
+  [bool]($line -and [datetime]($line -split ' ')[0] -ge $since.AddSeconds(-1))
+}
+
+# (Re)starts the boot task and waits up to a minute for it to start the
+# distro. keep-running.ps1 starts it at once when WSL works and keeps
+# retrying when it doesn't, so a minute without success means it can't.
+function Invoke-BootTask {
+  Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
+  $since = Get-Date
+  try { Start-ScheduledTask -TaskName 't3-sandbox' } catch { Write-Warning $_; return $false }
+  $deadline = $since.AddSeconds(60)
+  while ((Get-Date) -lt $deadline) {
+    if (Test-TaskStarted $since) { return $true }
+    if ((Get-ScheduledTask -TaskName 't3-sandbox').State -ne 'Running') { return $false }
+    Start-Sleep -Seconds 2
+  }
+  return $false
+}
+
 # Prompts only when a person is there to answer.
 function Read-Answer([string]$prompt) {
   if ($SetupOnly) { return '' }
@@ -222,8 +254,17 @@ function Install-Sandbox {
   # The MSI, not `wsl --install`, which does nothing when run without a
   # desktop session, or the Store, which may need a sign-in.
   Write-Step 'Checking WSL'
+  $restartFor = @()
   $installed = if (Test-Path $wsl) { [version](Get-Item $wsl).VersionInfo.ProductVersion } else { $null }
   if (-not $installed -or $installed -lt $wslVersion) {
+    # The upgrade stops the WSL service, which ends every running distro.
+    $running = Get-RunningDistro
+    if ($running) {
+      Write-Host "    WSL $installed is older than $wslVersion, which setup needs. Upgrading it stops these running distros: $($running -join ', ')."
+      if ((Read-Answer 'Upgrade WSL now? [y/N]') -notmatch '^[yY]') {
+        throw "WSL wasn't upgraded. Run setup again when those distros can stop."
+      }
+    }
     Write-Host "    installing WSL $wslVersion"
     $msi = Join-Path $env:TEMP 'wsl.x64.msi'
     Invoke-WebRequest -UseBasicParsing -Uri $wslMsi -OutFile $msi
@@ -231,6 +272,7 @@ function Install-Sandbox {
     $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
     Remove-Item $msi
     if ($p.ExitCode -notin 0, 3010) { throw "Installing WSL failed with exit code $($p.ExitCode)." }
+    if ($p.ExitCode -eq 3010) { $restartFor += 'finish installing WSL' }
   }
 
   # WSL 2 runs on Virtual Machine Platform, off on a clean Windows 11. It
@@ -242,7 +284,8 @@ function Install-Sandbox {
     if ($p.ExitCode -notin 0, 3010) { throw "Turning on Virtual Machine Platform failed with exit code $($p.ExitCode)." }
     $vmp = (Get-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform).State
   }
-  if ($vmp -ne 'Enabled') {
+  if ($vmp -ne 'Enabled') { $restartFor += 'finish turning on Virtual Machine Platform' }
+  if ($restartFor) {
     # Runs elevated at the next logon with no prompt, because an admin
     # registered it. It deletes itself first thing.
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$dir\install.ps1`" -Owner $($me.User.Value)"
@@ -250,10 +293,10 @@ function Install-Sandbox {
     if ($SetupOnly) { $argList += ' -SetupOnly' }
     Register-ScheduledTask -TaskName 't3-sandbox-resume' -Force `
       -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argList) `
-      -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me.Name) `
+      -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me.Name) -Settings (Get-TaskSetting) `
       -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Highest) | Out-Null
     Write-Host ''
-    Write-Host 'Windows needs to restart to finish turning on Virtual Machine Platform.'
+    Write-Host "Windows needs to restart to $($restartFor -join ' and ')."
     Write-Host 'Setup continues by itself after you log back in.'
     if ((Read-Answer 'Restart now? [y/N]') -match '^[yY]') { Restart-Computer -Force }
     $script:exitCode = 3010
@@ -313,11 +356,18 @@ function Install-Sandbox {
     if ($value -and $value -ne $current) { Invoke-Distro agent git config --global $key $value }
   }
   $token = if (Get-Command gh -ErrorAction SilentlyContinue) { Get-NativeOutput gh auth token } else { '' }
+  $copied = $false
   if ($token) {
-    Send-Native $token $wsl -d $distro -u agent --exec gh auth login --hostname github.com --with-token
-    Invoke-Distro agent gh auth setup-git
-  } elseif (-not $SetupOnly -and $null -eq (Get-DistroOutput agent gh auth token)) {
-    Write-Host '    Windows has no GitHub login to copy. Sign in with the code below:'
+    # gh in the distro checks the token's scopes, and may refuse one that
+    # Windows' gh accepts, such as a GH_TOKEN without read:org.
+    try {
+      Send-Native $token $wsl -d $distro -u agent --exec gh auth login --hostname github.com --with-token
+      Invoke-Distro agent gh auth setup-git
+      $copied = $true
+    } catch { Write-Warning "The distro's gh refused Windows' GitHub login: $_" }
+  }
+  if (-not $copied -and -not $SetupOnly -and $null -eq (Get-DistroOutput agent gh auth token)) {
+    Write-Host '    Sign in to GitHub with the code below:'
     Invoke-Distro agent gh auth login --hostname github.com --git-protocol https --web
   }
 
@@ -325,61 +375,43 @@ function Install-Sandbox {
   Add-ToPath (Join-Path $dir 'bin')
 
   Write-Step 'Checking the start-at-boot task'
-  $fresh = $false
   if (-not (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue)) {
     # A task that runs before anyone logs in. S4U needs no password and works
     # with PIN-only accounts; it lacks network credentials, which the
-    # sandbox doesn't use. No time limit: the task runs until shutdown, and
-    # Task Scheduler stops tasks after 3 days by default.
+    # sandbox doesn't use.
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
       -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dir\keep-running.ps1`""
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
-      -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
-    Register-ScheduledTask -TaskName 't3-sandbox' -Action $action -Settings $settings `
+    Register-ScheduledTask -TaskName 't3-sandbox' -Action $action -Settings (Get-TaskSetting) `
       -Trigger (New-ScheduledTaskTrigger -AtStartup) `
       -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType S4U -RunLevel Limited) | Out-Null
-    $fresh = $true
   }
-  if (-not $SetupOnly -and (Get-ScheduledTask -TaskName 't3-sandbox').State -ne 'Running') {
-    $log = Join-Path $dir 'keep-running.log'
-    $since = Get-Date
-    Start-ScheduledTask -TaskName 't3-sandbox'
-    $started = {
-      $deadline = (Get-Date).AddSeconds(60)
-      while ((Get-Date) -lt $deadline) {
-        $line = if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match '^(\S+) started t3-sandbox$' } | Select-Object -Last 1 }
-        if ($line -and [datetime]($line -split ' ')[0] -ge $since.AddSeconds(-1)) { return $true }
-        if ((Get-ScheduledTask -TaskName 't3-sandbox').State -ne 'Running') { return $false }
-        Start-Sleep -Seconds 2
-      }
-      return $false
-    }
-    if ($fresh -and -not (& $started)) {
-      # The fallbacks docs/windows.md lists: a stored password, then at logon.
-      Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
+  if (-not $SetupOnly) {
+    # Whether the task, new or left by an earlier run, starts the distro.
+    # Task Scheduler runs a started task under its logon type, as at boot.
+    $task = Get-ScheduledTask -TaskName 't3-sandbox'
+    $ok = $task.State -eq 'Running' -and (Test-TaskStarted (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime)
+    if (-not $ok) { $ok = Invoke-BootTask }
+    # The fallbacks docs/windows.md lists: a stored password, then at logon.
+    if (-not $ok -and $task.Principal.LogonType -eq 'S4U') {
       Write-Warning 'The start-at-boot task couldn''t start WSL without a password.'
       $password = Read-Host -AsSecureString "Windows password for $($me.Name), stored by Task Scheduler (empty: start the sandbox when you log in instead)"
       $plain = (New-Object System.Net.NetworkCredential '', $password).Password
-      $task = Get-ScheduledTask -TaskName 't3-sandbox'
-      $ok = $false
       if ($plain) {
         try {
           Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $task.Actions -Settings $task.Settings `
             -Trigger $task.Triggers -User $me.Name -Password $plain | Out-Null
-          $since = Get-Date
-          Start-ScheduledTask -TaskName 't3-sandbox'
-          $ok = & $started
+          $ok = Invoke-BootTask
         } catch { Write-Warning $_ }
       }
-      if (-not $ok) {
-        Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
-        Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $task.Actions -Settings $task.Settings `
-          -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me.Name) `
-          -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Limited) | Out-Null
-        Start-ScheduledTask -TaskName 't3-sandbox'
-        Write-Warning 'The sandbox will start when you log in, not at boot.'
-      }
     }
+    if (-not $ok -and $task.Principal.LogonType -ne 'Interactive') {
+      Register-ScheduledTask -TaskName 't3-sandbox' -Force -Action $task.Actions -Settings $task.Settings `
+        -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me.Name) `
+        -Principal (New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Limited) | Out-Null
+      $ok = Invoke-BootTask
+      Write-Warning 'The sandbox will start when you log in, not at boot.'
+    }
+    if (-not $ok) { Write-Warning "The start-at-boot task couldn't start the distro; see $dir\keep-running.log." }
   }
 
   if (-not $SetupOnly) {

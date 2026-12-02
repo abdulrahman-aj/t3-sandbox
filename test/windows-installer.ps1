@@ -50,6 +50,24 @@ if ($before -ne $after) {
 }
 Assert ($before -eq $after) 'a second run changes nothing'
 
+# Task Scheduler's default skips a task on battery; both tasks share settings.
+$settings = ([xml](Export-ScheduledTask -TaskName 't3-sandbox')).Task.Settings
+Assert ($settings.DisallowStartIfOnBatteries -eq 'false' -and $settings.StopIfGoingOnBatteries -eq 'false') 'the tasks run on battery'
+
+# A run that wrote wsl.conf and then failed (say in apt) leaves this marker
+# for the running init; a retry must still restart the distro. And a config
+# whose last line has no newline must keep that line whole.
+$init = Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat
+Invoke-InDistro sh -c "mkdir -p /var/lib/t3-sandbox && echo $init > /var/lib/t3-sandbox/wsl-conf-pending"
+Invoke-InDistro sh -c "printf 'T3_SANDBOX_POOL_SIZE=40GiB' > /home/agent/.config/t3-sandbox/config"
+Invoke-Install
+Assert ((Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat) -ne $init) 'a retry restarts the distro for a pending wsl.conf'
+$init = Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat
+Invoke-Install
+Assert ((Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat) -eq $init) 'the run after that restart doesn''t restart again'
+$config = Invoke-InDistro cat /home/agent/.config/t3-sandbox/config
+Assert (($config -match '^T3_SANDBOX_POOL_SIZE=40GiB$') -and ($config -match '^T3_SANDBOX_NAME=')) 'settings are added on a line of their own'
+
 Start-ScheduledTask -TaskName 't3-sandbox'
 # The task polls every minute, so stay-awake turns on within about one.
 $deadline = (Get-Date).AddMinutes(3)

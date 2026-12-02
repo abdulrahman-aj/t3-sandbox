@@ -4,7 +4,8 @@
 # config. Safe to re-run; a re-run also upgrades the package.
 #
 # Usage: distro-setup.sh COMPUTER   (Windows' computer name, lower case)
-# Exits 100 when wsl.conf changed, so install.ps1 restarts the distro for it.
+# Exits 100 while a wsl.conf change waits for a distro restart, so
+# install.ps1 restarts it.
 set -euo pipefail
 
 computer=${1:?usage: distro-setup.sh COMPUTER}
@@ -32,10 +33,15 @@ enabled=false
 mountFsTab=false
 [user]
 default=agent'
-wsl_conf_changed=
+# The change waits for a restart while the distro's init is the one that saw
+# it written: a restart starts a new PID 1. The marker records that init, so
+# a run that fails later (say in apt) still gets its restart when retried.
+marker=/var/lib/t3-sandbox/wsl-conf-pending
+init=$(cut -d ' ' -f 22 /proc/1/stat)
 if [[ $(cat /etc/wsl.conf 2>/dev/null) != "$wsl_conf" ]]; then
   printf '%s\n' "$wsl_conf" >/etc/wsl.conf
-  wsl_conf_changed=1
+  install -d /var/lib/t3-sandbox
+  echo "$init" >"$marker"
 fi
 
 # WSL's eth0 has an MTU of 1280, too small for Tailscale's packets. tailscaled
@@ -91,12 +97,19 @@ fi
 config=/home/agent/.config/t3-sandbox/config
 install -d -o agent -g agent /home/agent/.config /home/agent/.config/t3-sandbox
 [[ -f $config ]] || install -m 644 -o agent -g agent /dev/null "$config"
-has() { grep -Eq "^[[:space:]]*$1=" "$config"; }
-has T3_SANDBOX_NAME || echo "T3_SANDBOX_NAME=$computer-win-sandbox" >>"$config"
-if [[ -e /dev/kvm ]] && ! has T3_SANDBOX_VMS; then
-  echo 'T3_SANDBOX_VMS=1' >>"$config"
+# Adds NAME=value unless the file sets NAME. A last line without a newline
+# would otherwise run into the added one.
+add() {
+  ! grep -Eq "^[[:space:]]*${1%%=*}=" "$config" || return 0
+  [[ ! -s $config || -z $(tail -c 1 "$config") ]] || echo >>"$config"
+  echo "$1" >>"$config"
+}
+add "T3_SANDBOX_NAME=$computer-win-sandbox"
+if [[ -e /dev/kvm ]]; then
+  add T3_SANDBOX_VMS=1
 fi
 
-if [[ -n $wsl_conf_changed ]]; then
+if [[ -f $marker && $(cat "$marker") == "$init" ]]; then
   exit 100
 fi
+rm -f "$marker"
