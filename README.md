@@ -194,9 +194,9 @@ automatic suspend.
 
 On Windows, the start-at-boot task keeps the PC awake instead, with the same effect on idle and manual sleep, and
 shows in `powercfg /requests`. It reads `T3_SANDBOX_STAY_AWAKE` from the distro's config every minute, so a change
-needs no `up`. Tailscale in the sandbox can't reach Tailscale's servers after Windows sleeps, so the task restarts
-it when more than 3 minutes pass between two of its checks, which a sleep of more than about 2 minutes causes. A
-shorter sleep goes unnoticed.
+needs no `up`. After Windows wakes from a sleep longer than about 5 seconds, the task makes its keep-awake request
+again, because on the test machine Windows ignored one made before the sleep. It also restarts Tailscale in the
+sandbox then, since Tailscale there couldn't reach Tailscale's servers after Windows slept.
 
 ### Limits
 
