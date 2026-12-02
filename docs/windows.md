@@ -130,13 +130,13 @@ The task's logon type decides whether the user types a password:
 - At logon, if pre-login start doesn't work at all. No password, but the sandbox waits for a login.
 
 The installer finds out which works by starting the task, because Task Scheduler runs a started task under its logon
-type, as it would at boot. Every run checks the task it finds, new or left by an earlier run: one that is running
-and has logged starting the distro since its last start passes; otherwise the installer restarts it. If it doesn't
-log that it started the distro within 90 seconds, or Task Scheduler refuses to register it, an S4U task gets the
-next fallback: the installer asks for the Windows password, and an empty answer picks the at-logon task. A task that
-works stays as it is, so a re-run doesn't ask for the password again. On the spike machine, S4U tasks ran `wsl.exe`
-and saw the running distro, at both the limited and the highest run level, so the task runs limited. Both the boot
-task and the resume task may start and keep running on battery, which Task Scheduler's defaults forbid.
+type, as it would at boot. Every run restarts the task it finds, new or left by an earlier run, and only a line the
+task logs after that restart counts. If it doesn't log that it started the distro within 90 seconds, or Task Scheduler
+refuses to register it, an S4U task gets the next fallback: the installer asks for the Windows password, and an empty
+answer picks the at-logon task. A task that works stays as it is, so a re-run doesn't ask for the password again. On
+the spike machine, S4U tasks ran `wsl.exe` and saw the running distro, at both the limited and the highest run level,
+so the task runs limited. Both the boot task and the resume task may start and keep running on battery, which Task
+Scheduler's defaults forbid.
 
 Anything that runs `wsl --shutdown`, such as Docker Desktop or a WSL update, stops the sandbox until the next boot or
 a manual `t3-sandbox up`.

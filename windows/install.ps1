@@ -178,34 +178,28 @@ function Get-TaskSetting {
     -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
 }
 
-# Whether the boot task's log says it started the distro at or after SINCE.
-function Test-TaskStarted([datetime]$since) {
-  $log = Join-Path $dir 'keep-running.log'
-  $line = if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match '^(\S+) started t3-sandbox$' } | Select-Object -Last 1 }
-  [bool]($line -and [datetime]($line -split ' ')[0] -ge $since.AddSeconds(-1))
-}
-
-# (Re)starts the boot task and waits up to 90 seconds for it to start the
-# distro. keep-running.ps1 starts it at once when WSL works and keeps
-# retrying when it doesn't, so that long without success means it can't.
-# Starting is asynchronous: the task may still be Ready or Queued at first,
-# so only a run that began and then ended counts as failing early. A run
-# began when LastRunTime moved off the earlier run's: compared with the
-# clock instead, an earlier run that ended just before this start would
-# count. A run in the same second as the earlier one doesn't move it, and is
-# waited for to the end. The log's start line can likewise come from a run
-# stopped just before this start; it still shows WSL starts from a task.
-function Invoke-BootTask {
+# (Re)starts the boot task and waits up to SECONDS for it to log that it
+# started the distro. keep-running.ps1 starts it at once when WSL works and
+# keeps retrying when it doesn't, so that long without success means it
+# can't. Only log written after the start counts, so neither an earlier
+# run's line nor Task Scheduler's state, which races with the start, can
+# decide it. A log shorter than before is a new one, which keep-running.ps1
+# starts when the old one grows past 1 MB.
+function Invoke-BootTask([int]$seconds = 90) {
   Stop-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
-  $earlier = (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime
-  $since = Get-Date
+  $log = Join-Path $dir 'keep-running.log'
+  $offset = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
   try { Start-ScheduledTask -TaskName 't3-sandbox' } catch { Write-Warning $_; return $false }
-  $deadline = $since.AddSeconds(90)
+  $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $deadline) {
-    if (Test-TaskStarted $since) { return $true }
-    $state = (Get-ScheduledTask -TaskName 't3-sandbox').State
-    $ran = (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime -ne $earlier
-    if ($ran -and $state -notin 'Running', 'Queued') { return $false }
+    try {
+      $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite, Delete')
+      try {
+        if ($stream.Length -lt $offset) { $offset = 0 }
+        [void]$stream.Seek($offset, 'Begin')
+        if ((New-Object IO.StreamReader $stream).ReadToEnd() -match '(?m)^\S+ started t3-sandbox\r?$') { return $true }
+      } finally { $stream.Dispose() }
+    } catch [IO.IOException] { } # not there yet, or mid-write
     Start-Sleep -Seconds 2
   }
   return $false
@@ -420,13 +414,11 @@ function Install-Sandbox {
   }
   if (-not $SetupOnly) {
     # Whether the task, new or left by an earlier run, starts the distro.
-    # Task Scheduler runs a started task under its logon type, as at boot.
+    # Restarted even when it runs, since only a start's log shows that. Task
+    # Scheduler runs a started task under its logon type, as at boot.
     $type = if ($task) { [string]$task.Principal.LogonType } else { 'S4U' }
     $ok = $false
-    if ($task) {
-      $ok = $task.State -eq 'Running' -and (Test-TaskStarted (Get-ScheduledTaskInfo -TaskName 't3-sandbox').LastRunTime)
-      if (-not $ok) { $ok = Invoke-BootTask }
-    }
+    if ($task) { $ok = Invoke-BootTask }
     # The fallbacks docs/windows.md lists: a stored password, then at logon.
     if (-not $ok -and $type -eq 'S4U') {
       Write-Warning 'The start-at-boot task couldn''t start WSL without a password.'

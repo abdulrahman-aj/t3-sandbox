@@ -1,48 +1,41 @@
 # Tests install.ps1's Invoke-BootTask, which decides whether a start of the
-# boot task worked, against a stand-in Task Scheduler: real starts can't be
-# timed to hit the cases that matter. Runs anywhere PowerShell does.
+# boot task worked from the log keep-running.ps1 writes. Task Scheduler is
+# replaced by a stand-in whose start writes to the log, or doesn't. Runs
+# anywhere PowerShell does.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 function Assert($ok, [string]$what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
 
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'windows/install.ps1'), [ref]$null, [ref]$null)
-foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Test-TaskStarted', 'Invoke-BootTask' }, $true)) {
-  . ([scriptblock]::Create($f.Extent.Text))
-}
+$f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-BootTask' }, $true)
+. ([scriptblock]::Create($f.Extent.Text))
 $dir = Join-Path ([IO.Path]::GetTempPath()) "t3-boot-task-test-$PID"
 New-Item -ItemType Directory -Force $dir | Out-Null
 $log = Join-Path $dir 'keep-running.log'
 
-# The stand-in: the task's state, its last run's start time, and a hook for
-# each state query. Assigned, not declared, so they replace the cmdlets
-# without looking like state-changing functions of this script.
+# Assigned, not declared, so they replace the cmdlets without looking like
+# state-changing functions of this script.
 ${function:Stop-ScheduledTask} = { }
 ${function:Start-ScheduledTask} = { & $script:onStart }
-${function:Get-ScheduledTaskInfo} = { [pscustomobject]@{ LastRunTime = $script:lastRun } }
-${function:Get-ScheduledTask} = { $script:polls++; & $script:onPoll; [pscustomobject]@{ State = $script:state } }
+function Add-Started { Add-Content $log "$(Get-Date -Format s) started t3-sandbox" }
 
 try {
-  # An earlier run ended just under a second before this start, and the new
-  # instance takes a few seconds to leave Ready, then starts the distro.
+  # A line from a run just before this start, and no new run.
   Remove-Item $log -ErrorAction SilentlyContinue
-  $script:state = 'Ready'; $script:polls = 0; $script:lastRun = (Get-Date).AddMilliseconds(-500)
+  Add-Content $log "$((Get-Date).AddMilliseconds(-500).ToString('s')) started t3-sandbox"
   $script:onStart = { }
-  $script:onPoll = {
-    if ($script:polls -eq 3) {
-      $script:state = 'Running'; $script:lastRun = Get-Date
-      Add-Content $log "$(Get-Date -Format s) started t3-sandbox"
-    }
-  }
-  Assert (Invoke-BootTask) 'an earlier run that just ended doesn''t count as this start failing'
+  Assert (-not (Invoke-BootTask 3)) 'a start line from before this start doesn''t count'
 
-  # This start's run ends at once without starting the distro.
-  Remove-Item $log -ErrorAction SilentlyContinue
-  $script:state = 'Ready'; $script:polls = 0; $script:lastRun = (Get-Date).AddMinutes(-1)
-  $script:onStart = { $script:lastRun = Get-Date }
-  $script:onPoll = { }
-  $start = Get-Date
-  $ok = Invoke-BootTask
-  Assert (-not $ok -and ((Get-Date) - $start).TotalSeconds -lt 10) 'a run of this start that ended fails early'
+  $script:onStart = { Add-Started }
+  Assert (Invoke-BootTask 3) 'a start line after this start counts'
+
+  Remove-Item $log
+  Assert (Invoke-BootTask 3) 'a start line counts when the log didn''t exist before'
+
+  # keep-running.ps1 deletes a log over 1 MB when it starts.
+  Add-Content $log (('x' * 100) + "`n" + ('x' * 100))
+  $script:onStart = { Remove-Item $log; Add-Started }
+  Assert (Invoke-BootTask 3) 'a start line counts when the run started a new log'
 } finally {
   Remove-Item -Recurse -Force $dir
 }
