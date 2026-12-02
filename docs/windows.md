@@ -317,10 +317,6 @@ Known gaps the spike found, to fix before Windows ships:
 
 - `doctor` checks T3 from the host, which fails on WSL, and stay-awake through logind, which can pass on WSL without
   keeping Windows awake (see [Architecture](#architecture)).
-- `t3-sandbox limits` drops the whole command when one setting is refused, so `limits cpus=2 memory=6GiB` changes no
-  CPUs while memory is in use. It should apply the valid settings and report the refused one.
-- Incus VMs in the sandbox need `ovmf`, `qemu-utils` and `qemu-system-modules-spice`, which provisioning doesn't
-  install, on Linux hosts too.
 - After the sandbox restarts, its agent user can't open `/dev/kvm` or `/dev/vhost-vsock`, on Linux hosts too. A
   separate fix is in progress.
 

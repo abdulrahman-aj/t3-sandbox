@@ -273,11 +273,13 @@ cpus_are 2
 for bad in memory=4 memory=lots cpus=0 "cpus=$((host_cpus + 1))" priority=high disk=1GiB; do
   if limits "$bad" 2>/dev/null; then echo "accepted $bad" >&2; exit 1; fi
 done
-# 2 GiB in tmpfs, which the kernel can't reclaim, so a 1 GiB limit is refused.
+# 2 GiB in tmpfs, which the kernel can't reclaim, so a 1 GiB limit is refused,
+# and with it the rest of the command: limits is all or nothing.
 in_vm incus exec test-sandbox -- sh -c 'head -c 2G /dev/zero >/dev/shm/fill'
-if limits memory=1GiB; then echo "accepted a limit below use" >&2; exit 1; fi
+if limits memory=1GiB cpus=1 priority=low; then echo "accepted a limit below use" >&2; exit 1; fi
 in_vm incus exec test-sandbox -- rm /dev/shm/fill
-[[ $(cg memory.max) == 4294967296 && $(pid) == "$init" ]]
+[[ $(cg memory.max) == 4294967296 && $(cg cpu.weight) == 100 && $(pid) == "$init" ]]
+[[ $(in_vm incus config get test-sandbox limits.cpu) == 2 ]]
 in_vm incus restart test-sandbox
 # Boot work would skew the CPU measurement below.
 in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
