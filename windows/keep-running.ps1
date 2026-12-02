@@ -44,9 +44,9 @@ $systemRequired = [uint32]'0x00000001'
 
 # Milliseconds Windows has spent asleep since boot. GetTickCount64 counts
 # sleep and QueryUnbiasedInterruptTime (in 100 ns units) doesn't; neither
-# follows clock changes. On the spike machine the difference matched the event
-# log's sleep times to within a few seconds per sleep.
-function Get-AsleepMs {
+# follows clock changes. On the spike machine the total matched the event
+# log's, 32,493 s against 32,525 s over about nine sleeps.
+function Get-SleepTotal {
   $unbiased = [uint64]0
   [void][T3Sandbox.Power]::QueryUnbiasedInterruptTime([ref]$unbiased)
   [T3Sandbox.Power]::GetTickCount64() - $unbiased / 10000
@@ -69,12 +69,24 @@ Add-LogLine 'started t3-sandbox'
 
 $awake = $false
 $woke = $wasRunning
-$asleep = Get-AsleepMs
+$asleep = Get-SleepTotal
 while ($true) {
-  Start-Sleep -Seconds $every
-  $now = Get-AsleepMs
-  if ($now - $asleep -gt 5000) { $woke = $true }
-  $asleep = $now
+  # Checks for a wake every few seconds, not once a round, so the request is
+  # remade soon after one; the WSL calls below can take a while.
+  for ($slept = 0; $slept -lt $every -and -not $woke; $slept += 5) {
+    Start-Sleep -Seconds 5
+    $now = Get-SleepTotal
+    if ($now - $asleep -gt 5000) { $woke = $true }
+    $asleep = $now
+  }
+  # After a sleep, Windows ignored a request made before it: on the spike
+  # machine the PC slept on its idle timer though the request was still
+  # listed. A request made after the wake worked, so drop it and make it again.
+  if ($woke -and $awake) {
+    [void][T3Sandbox.Power]::SetThreadExecutionState($continuous)
+    [void][T3Sandbox.Power]::SetThreadExecutionState($continuous -bor $systemRequired)
+    Add-LogLine 'woke from sleep; made the keep-awake request again'
+  }
 
   # Checked, not started: after a `wsl --shutdown` the sandbox stays down
   # until the next boot or a manual `t3-sandbox up`, and the PC may sleep.
@@ -83,13 +95,6 @@ while ($true) {
   if ($running) { $config = & $wsl -d t3-sandbox -u root --exec cat /home/agent/.config/t3-sandbox/config }
 
   $want = $running -and (Get-Setting $config 'T3_SANDBOX_STAY_AWAKE') -ne '0'
-  # After a sleep, Windows ignores a request made before it: on the spike
-  # machine the PC then slept on its idle timer though the request was still
-  # listed. A request made after the wake works, so drop it and make it again.
-  if ($woke -and $awake) {
-    [void][T3Sandbox.Power]::SetThreadExecutionState($continuous)
-    $awake = $false
-  }
   if ($want -ne $awake) {
     if ($want) {
       [void][T3Sandbox.Power]::SetThreadExecutionState($continuous -bor $systemRequired)

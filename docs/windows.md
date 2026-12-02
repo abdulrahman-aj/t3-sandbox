@@ -153,17 +153,20 @@ minute, so the change needs no `up`. On the spike machine, `powercfg /requests` 
 under SYSTEM while it ran, and the request went away when it stopped. The task logs what it does to
 `%LOCALAPPDATA%\t3-sandbox\keep-running.log`.
 
-After a sleep, Windows ignores a request made before it. Tests on the spike machine on 2026-12-03, with the AC sleep
-timer at 2 minutes, showed this for `SetThreadExecutionState` and `PowerSetRequest` from session 0: when the request
-predated the sleep, the PC slept on its idle timer 2 minutes after a power-button wake, though `powercfg /requests`
-still listed it. A request made after the wake, by either API, kept the PC awake for the 7 minutes watched. So after
-each wake the task drops its request and makes it again, and logs `keeping the PC awake` again. In the same test, the
-task did so 11 seconds after the wake, and the PC stayed awake. Until the task notices a wake, within about a minute,
-nothing holds the PC awake, which matters only with Windows' shortest sleep timer of 1 minute.
+On the spike machine, Windows ignored a request made before a sleep. Tests on 2026-12-03, with the AC sleep timer at 2
+minutes, showed this for `SetThreadExecutionState` and `PowerSetRequest` from session 0: when the request predated the
+sleep, the PC slept on its idle timer 2 minutes after a power-button wake, though `powercfg /requests` still listed
+the request. A request made after the wake, by either API, kept the PC awake for the 7 minutes watched. So after each
+wake the task drops its request and makes it again, and logs that it did. A first version of this change, which
+checked once a minute, made the request again 11 seconds after a wake, and the PC stayed awake for the 7 minutes
+watched. A kernel request ("Legacy Kernel Caller: Sleep Idle State Disabled") had held the PC awake on its own in an
+earlier run, so that run told Windows to ignore it with `powercfg /requestsoverride`.
 
-The task finds sleeps by comparing two counters: `GetTickCount64` counts time asleep and `QueryUnbiasedInterruptTime`
-doesn't, and neither follows clock changes. On the spike machine their difference matched the event log's sleep times
-to within a few seconds per sleep, so any sleep longer than 5 seconds counts as a wake.
+The task finds sleeps by comparing two counters every 5 seconds: `GetTickCount64` counts time asleep and
+`QueryUnbiasedInterruptTime` doesn't, and neither follows clock changes. When the difference grows by more than 5
+seconds, Windows slept, and the task makes its request again before its next WSL calls, which can be slow after a
+wake. On the spike machine the counters' total matched the event log's, 32,493 seconds against 32,525 over about nine
+sleeps.
 
 Staying awake also avoids a failure that a spike on 2026-12-02 found. After the Windows machine slept and woke,
 tailscaled in the sandbox couldn't reach Tailscale's control plane: its requests timed out after 2 minutes, so Serve
