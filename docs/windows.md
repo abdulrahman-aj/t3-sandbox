@@ -1,6 +1,7 @@
 # Windows hosts: design
 
-Status: proposal. Nothing here is built yet. A hands-on spike on a real Windows 11 machine decides whether it ships.
+Status: the installer is built (`windows/`), and spike gates 2 and 8, which need restarts at the machine, decide
+whether it ships.
 
 ## Goal
 
@@ -63,28 +64,33 @@ The user runs one line in PowerShell:
 irm https://abdulrahman-aj.github.io/t3-sandbox/install.ps1 | iex
 ```
 
-The script first saves a copy of itself to `%LOCALAPPDATA%\t3-sandbox\install.ps1`, so it can resume after a
-reboot. Every step is safe to repeat.
+The script first saves a copy of itself and the files it uses (`windows/` in this repo) to
+`%LOCALAPPDATA%\t3-sandbox`, so it can relaunch elevated and resume after a reboot. Every step checks before it
+changes anything, so a second run changes nothing, and running it again repairs and updates. To put the distro's
+disk on another drive, pass `-Location`:
+`& ([scriptblock]::Create((irm https://abdulrahman-aj.github.io/t3-sandbox/install.ps1))) -Location D:\WSL\t3-sandbox`.
 
 | Step | Who |
 |---|---|
 | Check Windows 11, at least 16 GiB of RAM, firmware virtualization (`VirtualizationFirmwareEnabled`), free disk and WSL version | script |
 | Turn on VT-x or AMD-V in the firmware if it's off | **user**, only if needed |
 | Relaunch elevated | **user** approves UAC |
-| Install or update WSL with `--web-download` or its MSI, so no Microsoft Store sign-in is needed | script |
-| Turn on Virtual Machine Platform if it's off. It's off on a clean Windows 11 and on if WSL or Docker Desktop was installed before | script |
+| Set the Windows Time service to start automatically and resync the clock. A dual-boot PC's clock can be hours off after Linux set it, and apt then rejects Debian's signed indexes | script |
+| Install WSL from its GitHub release's MSI, checked against a pinned SHA-256, if WSL is missing or older than the tested release. `wsl --install` does nothing when run without a desktop session, as over SSH, and the Store may need a sign-in | script |
+| Turn on Virtual Machine Platform with DISM if it's off. It's off on a clean Windows 11 and on if WSL or Docker Desktop was installed before | script |
 | Reboot, only if the previous step changed anything. A one-time elevated at-logon task resumes the script, so there's no second UAC prompt | **user** picks when |
-| Merge `.wslconfig` (see below) and report what changed | script |
+| Merge `.wslconfig` (see below) and report what changed. If WSL is running, the changes wait for the next restart, because applying them needs `wsl --shutdown`, which stops every distro | script |
 | `wsl --install -d Debian --name t3-sandbox --no-launch`, with `--location` if the user passes a drive | script |
-| As root: write `/etc/wsl.conf` (systemd on; interop, Windows PATH and automount off; default user `agent`), add the apt repo, install the package (it brings `sudo`, `git` and `gh`), create user `agent` with passwordless sudo | script |
-| `wsl --terminate t3-sandbox`, so systemd and the default user take effect | script |
+| As root (`windows/distro-setup.sh`): write `/etc/wsl.conf` (systemd on; interop, Windows PATH and automount off; default user `agent`), add the `eth0` MTU unit (see [Networking](#networking-and-the-lan-block)), add the apt repo, install or upgrade the package (it brings `sudo`, `git` and `gh`), create user `agent` with passwordless sudo | script |
+| Write the distro's `~/.config/t3-sandbox/config`: `T3_SANDBOX_NAME=<computer>-win-sandbox`, and `T3_SANDBOX_VMS=1` if `/dev/kvm` exists, unless the file already sets them | script |
+| `wsl --terminate t3-sandbox`, only if `wsl.conf` changed, so systemd and the default user take effect | script |
 | Copy the Windows user's Git name, email and `gh auth token` into the distro if they exist | script |
-| Sign in to GitHub with `gh auth login` if Windows had no token | **user**, only if needed |
-| Write the distro's `~/.config/t3-sandbox/config`: `T3_SANDBOX_NAME=<computer>-win-sandbox`, and `T3_SANDBOX_VMS=1` if `/dev/kvm` exists | script |
+| Type a Git name and email if neither Windows nor the distro has them, since `up` refuses to give the sandbox an empty identity | **user**, only if needed |
+| Sign in to GitHub with `gh auth login` and a device code if Windows had no token and the distro isn't signed in | **user**, only if needed |
+| Put `t3-sandbox.cmd` on the user's PATH. It handles `uninstall-windows` itself and forwards everything else to `wsl.exe -d t3-sandbox --exec t3-sandbox %*` | script |
+| Register the start-at-boot task and start it (see below) | script |
 | Run `t3-sandbox up` | script |
 | Sign in to Tailscale, then the agent providers, as on Linux | **user** |
-| Register the start-at-boot task (see below) | script |
-| Put `t3-sandbox.cmd` on the user's PATH. It handles `uninstall-windows` itself and forwards everything else to `wsl.exe -d t3-sandbox -- t3-sandbox %*` | script |
 
 The name differs from the Linux sandbox's on purpose: both boots usually share a computer name, and the default
 `<computer>-sandbox` would collide on the tailnet.
@@ -92,6 +98,9 @@ The name differs from the Linux sandbox's on purpose: both boots usually share a
 The PowerShell `t3-sandbox` command makes `t3-sandbox shell`, `limits`, `doctor`, `pair` and `snapshot` work as on
 Linux. `t3-sandbox uninstall-windows` runs `t3-sandbox destroy` first, so the sandbox logs out of Tailscale, then
 unregisters the distro, removes the task and the command, and lists the `.wslconfig` settings it added.
+
+The task and the command come before `up`, so a failed `up` leaves a machine where `t3-sandbox up` in a new
+terminal picks up where it stopped.
 
 A pre-authorized Tailscale auth key could skip the Tailscale login, but means storing a key. Not in v1.
 
@@ -104,34 +113,48 @@ your WSL instance alive" ([blog](https://devblogs.microsoft.com/commandline/syst
 [#13291](https://github.com/microsoft/WSL/issues/13291)). Both settings are global, so the user's other distros stay
 running too.
 
-To start before anyone logs in, a scheduled task runs at startup and calls
-`C:\Program Files\WSL\wsl.exe -d t3-sandbox -u root -- true`. WSL 2.0 and later can run from session 0 when called
+To start before anyone logs in, a scheduled task named `t3-sandbox` runs `windows/keep-running.ps1` at startup,
+which calls `C:\Program Files\WSL\wsl.exe -d t3-sandbox -u root --exec true`, retrying for 10 minutes in case the
+WSL service isn't ready yet. WSL 2.0 and later can run from session 0 when called
 by that path, not the `System32` stub ([#9231](https://github.com/microsoft/WSL/issues/9231),
 [September 2023 update](https://devblogs.microsoft.com/commandline/windows-subsystem-for-linux-september-2023-update/)).
 
 The task's logon type decides whether the user types a password:
 
 - S4U ("do not store password") needs no password and works with PIN-only accounts. It can't use network
-  credentials, which the sandbox doesn't need: automount is off and its disk is local. The spike tests it first.
+  credentials, which the sandbox doesn't need: automount is off and its disk is local. The installer tries it first.
 - "Run whether user is logged on or not" with a stored password, if S4U fails.
 - At logon, if pre-login start doesn't work at all. No password, but the sandbox waits for a login.
+
+The installer finds out which works by starting the task right after registering it, because Task Scheduler runs
+a started task under its logon type, as it would at boot. If the task doesn't log that it started the distro within
+a minute, the installer asks for the Windows password, and an empty answer picks the at-logon task. On the spike
+machine, S4U tasks ran `wsl.exe` and saw the running distro, at both the limited and the highest run level, so the
+task runs limited. A re-run leaves an existing task as it is, so it doesn't ask for the password again.
 
 Anything that runs `wsl --shutdown`, such as Docker Desktop or a WSL update, stops the sandbox until the next boot or
 a manual `t3-sandbox up`.
 
-Windows' default sleep timer would take the sandbox offline whenever the PC is idle. The plan is for the
-start-at-boot task to keep the PC awake, as the stay-awake service does on Linux. While the distro runs, the task
+Windows' default sleep timer would take the sandbox offline whenever the PC is idle. The start-at-boot task keeps
+the PC awake, as the stay-awake service does on Linux. While the distro runs, the task
 holds `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`. That blocks idle sleep only. The display still
 turns off on its timer, and sleep from the Start menu, the lid or the power button still works. The flag lasts only
 while the thread that set it runs, so the task stays running and checks every minute that the distro still runs,
 instead of starting it and exiting. The installer registers it with no execution time limit, because Task Scheduler
 otherwise stops a task after 3 days. Its request shows in `powercfg /requests`. `T3_SANDBOX_STAY_AWAKE=0` in the
-distro's `~/.config/t3-sandbox/config` turns it off, as on Linux; the task reads that file through `wsl.exe`.
+distro's `~/.config/t3-sandbox/config` turns it off, as on Linux; the task reads that file through `wsl.exe` every
+minute, so the change needs no `up`. On the spike machine, `powercfg /requests` listed the task's `powershell.exe`
+under SYSTEM while it ran, and the request went away when it stopped. The task logs what it does to
+`%LOCALAPPDATA%\t3-sandbox\keep-running.log`.
 
 Staying awake also avoids a failure that a spike on 2026-12-02 found. After the Windows machine slept and woke,
 tailscaled in the sandbox couldn't reach Tailscale's control plane: its requests timed out after 2 minutes, so Serve
 couldn't get its TLS certificate and HTTPS failed. It recovered only after `systemctl restart tailscaled` in the
-sandbox. Manual sleep can still cause it. WSL's clock can also drift after sleep, which breaks TLS until it resyncs.
+sandbox. Manual sleep can still cause it, so the start-at-boot task also restarts tailscaled in the sandbox after
+Windows wakes. Its loop sleeps a minute at a time and doesn't run while Windows sleeps, so a gap of more than 3
+minutes between rounds means Windows slept. That needs no second task on Windows' wake event, and a clock
+correction that looks like a gap costs one needless restart. WSL's clock can also drift after sleep, which breaks
+TLS until it resyncs; gate 2 shows whether that needs a fix too.
 
 ## VMs inside the sandbox
 
@@ -208,14 +231,18 @@ GitHub's `windows-2025` runners can run WSL2 ([runner-images
 ([#14938](https://github.com/actions/runner-images/issues/14938)). KVM one more level down is probably not available
 there. So:
 
-- CI on `windows-2025`: run the installer end to end with VMs off, lint the PowerShell with PSScriptAnalyzer, and run
-  it again to check that a second run changes nothing.
+- CI on `windows-2025` (`.github/workflows/windows.yml`, `test/windows-installer.ps1`): lint the PowerShell with
+  PSScriptAnalyzer, run the installer with `-SetupOnly`, check the distro, run it again and check that the second run
+  changes nothing, start the boot task and check `powercfg /requests`, then uninstall. `-SetupOnly` skips the
+  sign-ins and `t3-sandbox up`, which needs a Tailscale login.
 - A self-hosted runner on a real Windows 11 machine for the VM path and reboots, triggered by hand.
 - The Linux side keeps its existing tests, plus a test for `doctor` on a host without Tailscale.
 
 ## Distribution
 
-The script lives on GitHub Pages next to the apt repo, versioned with releases. Linux-side updates keep coming from
+The script lives on GitHub Pages next to the apt repo, versioned with releases: each release copies `windows/` to
+`windows/` on Pages and `install.ps1` to the site's root (`release/publish.sh`), and the script fetches the other
+files from the same deploy. Linux-side updates keep coming from
 apt; running the script again updates the Windows side. A signed MSI or winget package needs an Authenticode
 certificate and waits until someone needs it.
 
@@ -250,6 +277,3 @@ If gate 1 or 2 fails, try the Hyper-V fallback on the same machine before giving
 
 - Store a Tailscale auth key to skip the login, or keep the manual login?
 - Should `t3-sandbox pause` exist on Windows, given CPU priority doesn't help there?
-- Should the installer add a resume hook, such as a task on Windows' wake event, that restarts tailscaled in the
-  sandbox? Manual sleep still leaves tailscaled unable to reach the control plane (see
-  [Keeping it running](#keeping-it-running)).

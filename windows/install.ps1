@@ -81,7 +81,7 @@ function Copy-SetupFile {
     if ($PSCommandPath) {
       Copy-Item (Join-Path $PSScriptRoot $file) $target -Force
     } else {
-      Invoke-WebRequest -UseBasicParsing "$site/windows/$file" -OutFile $target
+      Invoke-WebRequest -UseBasicParsing -Uri "$site/windows/$file" -OutFile $target
     }
   }
   Copy-Item (Join-Path $dir 't3-sandbox.cmd') (Join-Path $dir 'bin\t3-sandbox.cmd') -Force
@@ -223,7 +223,7 @@ function Install-Sandbox {
   if (-not $installed -or $installed -lt $wslVersion) {
     Write-Host "    installing WSL $wslVersion"
     $msi = Join-Path $env:TEMP 'wsl.x64.msi'
-    Invoke-WebRequest -UseBasicParsing $wslMsi -OutFile $msi
+    Invoke-WebRequest -UseBasicParsing -Uri $wslMsi -OutFile $msi
     if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $wslMsiSha256) { Remove-Item $msi; throw "The WSL download doesn't match its checksum." }
     $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
     Remove-Item $msi
