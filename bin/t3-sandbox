@@ -43,9 +43,13 @@ image=${T3_SANDBOX_IMAGE:-images:ubuntu/26.04}
 # The sandbox's storage lives in a sparse file that grows as used, up to
 # this size, snapshots included.
 pool_size=${T3_SANDBOX_POOL_SIZE:-100GiB}
-# The agent CLIs to install, separated by commas or spaces. mise installs
-# each by this name; sandbox/provision-user.sh has the same list.
+# The agent CLIs to install, separated by commas, spaces or newlines, and
+# passed on with commas only. mise installs each by this name;
+# sandbox/provision-user.sh has the same list. read -d '' takes every line,
+# and returns 1 at the end of its input.
 agents=${T3_SANDBOX_AGENTS:-claude,codex,agy,opencode}
+read -r -d '' -a agent_list <<<"${agents//,/ }" || true
+agents=$(IFS=,; echo "${agent_list[*]}")
 
 # completions/ read commands, and descriptions from column 19, out of this.
 usage() {
@@ -83,7 +87,7 @@ USAGE
 as_incus() {
   if [[ " $(id -nG) " == *" incus-admin "* ]]; then "$@"; else sudo -u "$USER" -g incus-admin "$@"; fi
 }
-pair=(incus exec "$name" -- su - agent -c 't3 pair --tailscale --ttl 15m')
+pair=(incus exec "$name" -- su - agent -c 'bash /usr/local/share/t3-sandbox/pair.sh')
 # Arguments, not the environment, which sudo resets in as_incus.
 settings=("${T3_SANDBOX_MEMORY:-}" "${T3_SANDBOX_CPUS:-}" "${T3_SANDBOX_CPU_PRIORITY:-}")
 
@@ -93,8 +97,8 @@ case $cmd in
   up)
     # Before anything changes, so a typo doesn't cost a full provisioning pass.
     bash "$root/host/stay-awake.sh" check "${T3_SANDBOX_STAY_AWAKE:-}"
-    IFS=', ' read -ra list <<<"$agents"
-    for agent in "${list[@]}"; do
+    ((${#agent_list[@]})) || { echo "T3_SANDBOX_AGENTS: name at least one agent" >&2; exit 1; }
+    for agent in "${agent_list[@]}"; do
       case $agent in
         claude | codex | agy | opencode) ;;
         *) echo "T3_SANDBOX_AGENTS: unknown agent $agent (choose from claude, codex, agy, opencode)" >&2; exit 1 ;;
@@ -109,7 +113,7 @@ case $cmd in
     as_incus bash "$root/host/stay-awake.sh" set "$name" "${T3_SANDBOX_STAY_AWAKE:-}"
     # An argument, not the environment, which sudo resets in as_incus.
     as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
-    as_incus bash "$root/host/sign-ins.sh" "$name" "$agents" up
+    as_incus bash "$root/host/sign-ins.sh" "$name" "$agents" up "$PATH"
     as_incus "${pair[@]}"
     ;;
   doctor) bash "$root/host/doctor.sh" "$name" "$agents" ;;

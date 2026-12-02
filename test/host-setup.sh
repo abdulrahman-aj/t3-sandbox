@@ -135,15 +135,32 @@ t3_on_loopback_only() {
 }
 t3_on_loopback_only
 # The end of `up`, after connect.sh: with no terminal and nothing on stdin, it
-# finishes with no agent signed in, and T3 prints a pairing link. (`up` pairs
-# with --tailscale, which needs the Tailscale login.) doctor's sign-in report
-# has a line per agent and doesn't fail.
+# finishes with no agent signed in. Through sudo with your PATH, as on the
+# first `up`, so it finds an opencode outside sudo's secure_path (a fake one
+# here) and copies its OpenCode Go key into the sandbox.
 all_agents=claude,codex,agy,opencode
-in_vm timeout 120 bash "$share/host/sign-ins.sh" test-sandbox "$all_agents" up </dev/null
+in_vm install -D -m 0755 /root/t3-sandbox/test/fake-opencode.sh /opt/fake-opencode/opencode
+# shellcheck disable=SC2016 # expanded in the VM
+in_vm sh -c 'timeout 120 sudo bash "$1" test-sandbox "$2" up "/opt/fake-opencode:$PATH"' sh \
+  "$share/host/sign-ins.sh" "$all_agents" </dev/null
+in_vm incus exec test-sandbox -- su - agent -c 'opencode auth list | grep -q "OpenCode Go"'
+# doctor's sign-in report has a line per agent and doesn't fail.
 [[ $(in_vm timeout 120 bash "$share/host/sign-ins.sh" test-sandbox "$all_agents" doctor </dev/null | wc -l) == 4 ]]
-# Not grep -q: it would exit before the output ends, and pipefail reports the
-# SIGPIPE.
-in_vm incus exec test-sandbox -- su - agent -c 't3 pair --ttl 1m' </dev/null | grep -E 'https?://[^ ]*#token=' >/dev/null
+# `up` and `pair` print one pairing link and nothing else, at the sandbox's
+# tailnet address, which a fake tailscale stands in for.
+in_vm incus file push /root/t3-sandbox/test/fake-tailscale.sh test-sandbox/tmp/fake-tailscale.sh
+in_vm incus exec test-sandbox -- install -o agent -g agent -m 0755 /tmp/fake-tailscale.sh /home/agent/.local/bin/tailscale
+link=$(in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox pair </dev/null)
+in_vm incus exec test-sandbox -- rm /home/agent/.local/bin/tailscale
+[[ $link =~ ^https://test-sandbox\.example\.ts\.net/pair#token=[^[:space:]]+$ ]] ||
+  { echo "expected one pairing link, got: $link" >&2; exit 1; }
+# A bad agent name on any line of T3_SANDBOX_AGENTS stops `up` before it
+# changes anything.
+if out=$(in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_AGENTS=$'claude\nnope' timeout 60 t3-sandbox up 2>&1 </dev/null); then
+  echo "up accepted T3_SANDBOX_AGENTS with a bad name on its second line" >&2
+  exit 1
+fi
+[[ $out == *T3_SANDBOX_AGENTS* ]] || { echo "up failed for another reason: $out" >&2; exit 1; }
 # T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.

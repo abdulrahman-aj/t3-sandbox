@@ -72,11 +72,15 @@ Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for 
 It ends by printing a pairing link. Paste it into T3 on your laptop to link the sandbox. Then sign the agents in
 from T3, as the lines above the link remind you:
 
-- Claude, Codex and Antigravity: open the sandbox's Settings → Providers in T3 and sign each in there. Each machine
-  gets its own login, because subscription refresh tokens rotate and a shared copy would sign one machine out.
-- OpenCode Go: `up` copies this host's key into the sandbox if this host has one, since it's a fixed API key. If
-  not, open a thread on the sandbox in T3, press Ctrl+J for its terminal, and run `opencode auth login 'OpenCode Go'`.
-  T3 has no sign-in of its own for OpenCode, but its terminal runs in the sandbox.
+- Antigravity: open the sandbox's Settings → Providers in T3 and click Sign in.
+- Claude, Codex and OpenCode Go: open a thread on the sandbox in T3 and press Ctrl+J for a terminal, which runs in
+  the sandbox. There, run `claude auth login`, `codex login --device-auth` and
+  `opencode auth login 'OpenCode Go'`. T3's settings offer Codex only through "Connect with ChatGPT", which swaps
+  the sandbox's Codex for one T3 downloads and manages.
+
+Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
+would sign one machine out. The OpenCode Go key is a fixed API key, so `up` copies this host's into the sandbox if
+this host has one.
 
 Every step is idempotent: re-running `t3-sandbox up` needs no sudo once Incus is set up, re-provisions the sandbox,
 refreshes its GitHub token, and puts T3's remote access back to the settings above. That fixes most of what
@@ -129,7 +133,7 @@ stopped.
 | Command | Does |
 | --- | --- |
 | `t3-sandbox shell` | Shell as the `agent` user |
-| `t3-sandbox doctor` | Check that the sandbox and T3 work and the sandbox updated in the last two days, with a fix for each failure. It also says which agents are signed in, which never counts as a failure |
+| `t3-sandbox doctor` | Check that the sandbox and T3 work and the sandbox updated in the last two days, with a fix for each failure. It also says which agents T3 last saw signed in, which never counts as a failure |
 | `t3-sandbox pair` | Print a fresh pairing link |
 | `t3-sandbox desktop` | Start the sandbox's desktop and print its address (see [Desktop](#desktop)) |
 | `t3-sandbox desktop stop` | Stop the desktop |
