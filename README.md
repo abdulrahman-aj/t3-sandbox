@@ -51,6 +51,21 @@ t3-sandbox.nixosModules.default
 
 The module turns on nftables, which Incus on NixOS requires.
 
+**Windows 11:** in PowerShell, run
+
+```powershell
+irm https://abdulrahman-aj.github.io/t3-sandbox/install.ps1 | iex
+```
+
+It needs at least 16 GiB of RAM and virtualization turned on in the firmware. It asks for one Windows (UAC)
+approval and sets up WSL, a Debian distro named `t3-sandbox` that runs the Debian package, a task that starts the
+sandbox at boot before anyone logs in, and a `t3-sandbox` command for PowerShell. On a PC that never ran WSL,
+turning on Virtual Machine Platform needs one restart, after which setup continues by itself when you log back in.
+It then copies your Git identity and GitHub login from Windows, or asks for them, and runs `t3-sandbox up`. The
+sandbox is separate from one on the PC's Linux boot, and is named `<computer>-win-sandbox`. Running the command
+again repairs and updates the Windows side; `t3-sandbox uninstall-windows` removes it. Details, and what's still
+untested, are in [docs/windows.md](docs/windows.md).
+
 **From a checkout:** `make install` puts `t3-sandbox` in `~/.local/bin`. It needs Incus's dependencies, which
 `t3-sandbox up` installs, plus `gh`, `git` and `curl`. It doesn't install the system service that keeps the host
 [awake](#staying-awake).
@@ -177,6 +192,12 @@ logind's own `IdleAction` honors the inhibitor. A desktop that suspends on its o
 it checks logind's inhibitors first, and not every desktop does. If the host still sleeps, turn off your desktop's
 automatic suspend.
 
+On Windows, the start-at-boot task keeps the PC awake instead, with the same effect on idle and manual sleep, and
+shows in `powercfg /requests`. It reads `T3_SANDBOX_STAY_AWAKE` from the distro's config every minute, so a change
+needs no `up`. Tailscale in the sandbox can't reach Tailscale's servers after Windows sleeps, so the task restarts
+it when more than 3 minutes pass between two of its checks, which a sleep of more than about 2 minutes causes. A
+shorter sleep goes unnoticed.
+
 ### Limits
 
 `t3-sandbox limits` changes how much of the host the sandbox may use while it runs, such as before you start a
@@ -222,8 +243,8 @@ idle, the sandbox gets all of it. The host test measures both on every distro. I
 can't do this: on cgroup v2 it lowers the weight only to 90. The sandbox uses `limits.cpu.allowance=1%`, which
 sets the weight to 1.
 
-These limits are for Linux hosts. On Windows, WSL's VM will have its own memory and CPU limit, separate from
-these.
+On Windows, WSL's VM has its own memory ceiling in `.wslconfig`, which setup sets to the larger of half the RAM
+and the RAM minus 8 GiB. CPU priority ranks processes only inside WSL's VM, so for a game, lower `cpus` instead.
 
 ## What's inside
 
@@ -306,10 +327,11 @@ other people on your tailnet, since anyone in the desktop has the agent's root.
 
 `make check` lints the scripts, `make packages` builds the .deb, .rpm and Arch package, and
 `make test-host DISTRO=images:debian/13` installs that distro's package in a throwaway VM and tests host setup
-(needs Incus and about 8 GiB of free RAM). CI runs it for every distro on each PR.
+(needs Incus and about 8 GiB of free RAM). CI runs it for every distro on each PR. The Windows workflow runs the
+installer on GitHub's Windows runner when `windows/` changes.
 
 To release: bump `version` in `bin/t3-sandbox` in a PR, merge it, then tag that main commit `v<version>` and push
 the tag. The Packages workflow builds and waits for `abdulrahman-aj-release` to approve the `release` environment;
-only then does it sign, publish the GitHub Release and the pacman repo, and deploy the apt and dnf repos to Pages.
+only then does it sign, publish the GitHub Release and the pacman repo, and deploy the apt and dnf repos and the Windows installer to Pages.
 The Repos workflow then installs it from the published repos on each distro (`make test-repos` does the same locally).
 Tags can't be moved or deleted; fix a bad release with a new version.

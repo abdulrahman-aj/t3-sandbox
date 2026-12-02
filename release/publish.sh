@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sign the packages from `make packages` and lay out where they're served:
-#   SITE     GitHub Pages: the apt repo (deb/), dnf repo (rpm/) and key.asc
+#   SITE     GitHub Pages: the apt repo (deb/), dnf repo (rpm/), key.asc and
+#            the Windows installer (install.ps1, windows/)
 #   RELEASE  GitHub Release assets: the pacman repo, plus the .deb and .rpm
 # Each release replaces the previous repos, so they offer only the newest
 # version; older ones stay downloadable from their GitHub Releases.
@@ -57,3 +58,9 @@ cp "$packages"/*.pkg.tar.zst "$release/"
   sign --detach-sign t3-sandbox.db
 )
 cp "$packages"/*.deb "$site"/rpm/*.rpm "$release/"
+
+# Windows: install.ps1 at the site root for `irm .../install.ps1 | iex`, and
+# the files it fetches in windows/, so they come from the same release.
+mkdir -p "$site/windows"
+cp "$(dirname "$0")"/../windows/* "$site/windows/"
+cp "$site/windows/install.ps1" "$site/install.ps1"
