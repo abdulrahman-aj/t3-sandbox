@@ -40,6 +40,31 @@ check "T3 answers at $url" "${fix}t3-sandbox up" curl -fsS -o /dev/null --max-ti
 # Two days, so one missed night (host off) doesn't fail it.
 check "Updated in the last two days" "${fix}t3-sandbox update" \
   incus exec "$name" -- sh -c 'find /var/lib/t3-sandbox-updated -mmin -2880 2>/dev/null | grep -q .'
+# Opening each device read-write is what QEMU and Incus do first, and fails if
+# the node is missing or the container's device rules deny it.
+if [[ ${T3_SANDBOX_VMS:-} == 1 ]]; then
+  # shellcheck disable=SC2016 # expanded in the sandbox
+  check "VMs are on: KVM and vsock work in the sandbox" "${fix}T3_SANDBOX_VMS=1 t3-sandbox up" \
+    as_agent 'for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+else
+  check "VMs are off: no KVM in the sandbox" "${fix}T3_SANDBOX_VMS= t3-sandbox up" \
+    incus exec "$name" -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
+fi
+# Retries because the service polls: a sandbox that just started waits up to
+# 30 seconds. WHO and WHAT are the first and sixth columns.
+# shellcheck disable=SC2329 # run by check
+inhibited() {
+  local _
+  for _ in $(seq 35); do
+    systemd-inhibit --list --no-legend --no-pager |
+      awk '$1 == "t3-sandbox" && $6 == "idle" { found = 1 } END { exit !found }' && return
+    sleep 1
+  done
+  return 1
+}
+if [[ ${T3_SANDBOX_STAY_AWAKE:-} != 0 ]]; then
+  check "The host doesn't sleep when idle" "${fix}t3-sandbox up, then systemctl status t3-sandbox-stay-awake" inhibited
+fi
 check "GitHub is signed in" "${fix}t3-sandbox up" as_agent 'gh auth status'
 check "Claude is signed in" "${fix}t3-sandbox up" as_agent 'claude auth status'
 check "Codex is signed in" "${fix}t3-sandbox up" as_agent 'codex login status'
@@ -48,5 +73,9 @@ check "OpenCode Go is signed in" "${fix}t3-sandbox up" as_agent 'opencode auth l
 # provider status T3 last cached. Internal file: if T3 moves it, this fails.
 check "Antigravity is signed in (T3's last check)" "T3: $name Settings -> Providers -> Antigravity" \
   as_agent 'jq -e ".auth.status == \"authenticated\"" ~/.t3/caches/antigravity.json'
+
+echo
+bash "$(dirname "$0")/limits.sh" "$name" "${T3_SANDBOX_MEMORY:-}" "${T3_SANDBOX_CPUS:-}" "${T3_SANDBOX_CPU_PRIORITY:-}" cli ||
+  failed=1
 
 exit $failed

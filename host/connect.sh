@@ -7,10 +7,11 @@ name=${1:?usage: connect.sh NAME [AGENT_CONFIG]}
 agent_config=${2:-}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 
-# Separate assignments so a missing identity fails before any login instead of giving
-# the sandbox an empty one that Git rejects at commit time.
-git_name=$(git config user.name)
-git_email=$(git config user.email)
+# Checked before any login, so a missing identity fails here instead of giving the
+# sandbox an empty one that Git rejects at commit time. git config exits 1 when
+# the key is unset, which set -e would turn into an exit without this message.
+git_name=$(git config user.name || true)
+git_email=$(git config user.email || true)
 [[ -n $git_name && -n $git_email ]] || { echo "set git user.name and user.email on this host" >&2; exit 1; }
 
 # Joins the tailnet as its own device. Prints a login URL the first time.
@@ -39,7 +40,9 @@ if [[ -n $agent_config ]]; then
   as_agent 'make -C ~/agent-config install'
 fi
 
-# Background service on loopback, published to the tailnet over HTTPS: T3
-# refuses to link over plain http, and a pairing code is still the lock.
+# T3's background service (provision-user.sh installs it) stays on loopback,
+# published to the tailnet over HTTPS: T3 refuses to link over plain http, and
+# a pairing code is still the lock. `t3 up` turns LAN access and T3 Connect
+# off if anything turned them on.
 as_agent 't3 up --no-lan --no-connect --yes'
 as_agent 'tailscale serve --bg --https=443 http://127.0.0.1:3773'

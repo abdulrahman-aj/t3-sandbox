@@ -1,0 +1,13 @@
+# Installed by the .deb, .rpm and Arch package; nix/module.nix has its own
+# copy with store paths.
+[Unit]
+Description=Keep the host awake while a t3-sandbox runs
+Documentation=https://github.com/abdulrahman-aj/t3-sandbox#staying-awake
+After=incus.service
+
+[Service]
+ExecStart=/bin/bash /usr/share/t3-sandbox/host/stay-awake.sh watch
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

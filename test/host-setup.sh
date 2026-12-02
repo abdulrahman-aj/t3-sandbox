@@ -3,22 +3,35 @@
 # from `make packages` (on NixOS, nix/module.nix), run its host/setup.sh and
 # host/create.sh, then check the sandbox they made. Covers what `t3-sandbox up`
 # does before its Tailscale and sign-in steps, which need a person.
-# Needs this host's Incus, about 8 GiB of free RAM and 15 GiB of disk.
-# Usage: test/host-setup.sh IMAGE, such as images:debian/13. For Fedora, use
-# images:fedora/45/cloud: the plain image doesn't grow its root to the disk.
+# Needs this host's Incus, about 8 GiB of free RAM and 35 GiB of disk.
+# Usage: test/host-setup.sh IMAGE [btrfs|btrfs-legacy], such as
+# images:debian/13. For Fedora, use images:fedora/45/cloud: the plain image
+# doesn't grow its root to the disk. btrfs puts /var/lib on a btrfs disk of
+# its own (not on NixOS). btrfs-legacy also starts from the uncapped pool that
+# 0.1.2 and older made there, which migrate-storage then caps.
 set -euo pipefail
 
-image=${1:?usage: host-setup.sh IMAGE}
+image=${1:?usage: host-setup.sh IMAGE [btrfs|btrfs-legacy]}
+btrfs=${2:-}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 vm=t3s-test-$(tr -c 'a-z0-9\n' - <<<"${image#*:}")
 # A login shell: on NixOS, incus exec otherwise has no PATH or NIX_PATH.
 in_vm() { incus exec "$vm" -- /bin/sh -lc '"$@"' sh "$@"; }
 
 # Secure Boot off: some images (NixOS) refuse it.
-incus launch "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c security.secureboot=false \
+incus init "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c security.secureboot=false \
   -d root,size=30GiB
-# KEEP=1 leaves the VM for debugging; delete it with `incus delete --force`.
+# KEEP=1 leaves the VM (and its btrfs volume) for debugging; delete them with
+# `incus delete --force` and `incus storage volume delete`.
 [[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"' EXIT
+# Bigger than the 20 GiB pool plus the sandbox, so an uncapped pool on it
+# fails the fill test below.
+if [[ -n $btrfs ]]; then
+  incus storage volume create default "$vm" --type=block size=40GiB
+  [[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"; incus storage volume delete default "$vm"' EXIT
+  incus config device add "$vm" btrfs disk pool=default source="$vm"
+fi
+incus start "$vm"
 
 timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
 # Boot services must finish first: Arch's pacman-init.service sets up the
@@ -28,6 +41,9 @@ in_vm timeout 300 systemctl is-system-running --wait || true
 incus file push --recursive --create-dirs "$repo/Makefile" "$repo/bin" "$repo/completions" "$repo/host" "$repo/sandbox" "$repo/nix" \
   "$repo/test" "$repo/out/packages" "$vm/root/t3-sandbox/"
 share=/usr/share/t3-sandbox
+# Free space on the filesystem that holds Incus's storage, taken before the
+# pool exists, for the fill test at the end.
+host_free() { in_vm df -B1 --output=avail /var/lib | tail -1; }
 
 if [[ $image == *nixos* ]]; then
   # The image's channel is configured but not downloaded, and named
@@ -35,6 +51,7 @@ if [[ $image == *nixos* ]]; then
   in_vm nix-channel --update
   in_vm nixos-rebuild switch -I nixpkgs=/nix/var/nix/profiles/per-user/root/channels/nixos \
     -I nixos-config=/root/t3-sandbox/test/nixos-host.nix
+  before=$(host_free)
   # Incus starts on its socket, and the preseed waits for it.
   in_vm systemctl start incus-preseed.service
   # shellcheck disable=SC2016 # expanded in the VM
@@ -50,25 +67,86 @@ else
       in_vm sh -c 'pacman -Syu --noconfirm && pacman -U --noconfirm /root/t3-sandbox/packages/*.pkg.tar.zst' ;;
     *) echo "no package for $image" >&2; exit 1 ;;
   esac
+  if [[ -n $btrfs ]]; then
+    # After the install, which brings btrfs-progs, and with Incus stopped:
+    # some distros start it on install. Copied, then mounted by the reboot
+    # below, so no running service keeps files on the old /var/lib.
+    # shellcheck disable=SC2016 # expanded in the VM
+    in_vm sh -c 'systemctl stop incus.service incus.socket;
+      dev=$(readlink -f /dev/disk/by-id/*incus_btrfs) && mkfs.btrfs -q "$dev" && mount "$dev" /mnt &&
+      cp -a /var/lib/. /mnt/ && umount /mnt &&
+      echo "UUID=$(blkid -s UUID -o value "$dev") /var/lib btrfs defaults 0 0" >>/etc/fstab'
+  fi
   # Installing can upgrade the kernel (Arch), which needs the reboot that
   # setup.sh asks for.
   # shellcheck disable=SC2016 # expanded in the VM
-  if ! in_vm sh -c '[ -d "/usr/lib/modules/$(uname -r)" ]'; then
+  if [[ -n $btrfs ]] || ! in_vm sh -c '[ -d "/usr/lib/modules/$(uname -r)" ]'; then
     incus restart "$vm"
     timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
+  fi
+  before=$(host_free)
+  if [[ $btrfs == btrfs-legacy ]]; then
+    in_vm systemctl start incus.socket incus.service
+    # What host/setup.sh made on a btrfs /var/lib until 0.1.2.
+    in_vm incus storage create default btrfs source=/var/lib/incus/storage-pools/default </dev/null
   fi
   # Twice: the second run must be a no-op that succeeds.
   in_vm bash "$share/host/setup.sh" root 20GiB
   in_vm bash "$share/host/setup.sh" root 20GiB
 fi
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+# An agent's shell has a pipe on stdin that never closes; snapshot must not
+# wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.
+in_vm bash -c 'timeout 60 env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe < <(sleep 600 </dev/null 2>/dev/null)'
+if [[ $btrfs == btrfs-legacy ]]; then
+  echo y | in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_POOL_SIZE=20GiB t3-sandbox migrate-storage
+  # The checks below need the restarted sandbox's services, Docker among them.
+  # systemctl answers once systemd has created its socket.
+  in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
+  in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+fi
 
 echo "== checks"
 in_vm sh -c 'findmnt -no FSTYPE --target /var/lib; incus storage show default | grep -E "^driver|source|size"'
 in_vm sh -c 'incus storage show default | grep -qx "driver: btrfs"'
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
 in_vm incus exec test-sandbox -- su - agent -c \
-  'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok'
+  'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok' ||
+  { in_vm incus exec test-sandbox -- systemctl status docker containerd --no-pager -n 30; exit 1; }
+# The agent toolbox and its config, and the agent's PATH from every way in.
+in_vm bash /root/t3-sandbox/test/sandbox.sh test-sandbox
+# T3 runs without any Tailscale login, on loopback only, so Tailscale Serve is
+# its one way out. Retries while it starts.
+t3_on_loopback_only() {
+  local ip ips
+  in_vm incus exec test-sandbox -- curl -fsS -o /dev/null --retry 90 --retry-delay 2 --retry-all-errors \
+    --retry-max-time 180 http://127.0.0.1:3773/ ||
+    { in_vm incus exec test-sandbox -- su - agent -c 't3 service status; find ~/.t3 -name boot-service.log -exec tail -n 40 {} +'; return 1; }
+  # Standalone, so a failed or empty listing fails instead of checking nothing.
+  ips=$(in_vm incus exec test-sandbox -- hostname -I)
+  [[ $ips == *[0-9a-f]* ]] || { echo "the sandbox has no address but loopback" >&2; return 1; }
+  for ip in $ips; do
+    [[ $ip != *:* ]] || ip="[$ip]"
+    if in_vm incus exec test-sandbox -- curl -s -o /dev/null --max-time 5 "http://$ip:3773/"; then
+      echo "T3 answers on $ip" >&2
+      return 1
+    fi
+  done
+}
+t3_on_loopback_only
+# T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
+# -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
+# (here just its firmware) as the agent user.
+in_vm bash "$share/host/vms.sh" test-sandbox 1
+in_vm bash "$share/host/vms.sh" test-sandbox 1
+in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
+in_vm incus exec test-sandbox -- su - agent -c \
+  '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'
+# shellcheck disable=SC2016 # expanded in the sandbox
+in_vm incus exec test-sandbox -- su - agent -c 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+in_vm bash "$share/host/vms.sh" test-sandbox ''
+in_vm bash "$share/host/vms.sh" test-sandbox ''
+in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 # The sandbox reaches the internet through its bridge's DNS, but not the
 # host (through its bridge or its LAN address), the LAN (the VM's router) or
 # another sandbox. Each target must be reachable from elsewhere, or a pass
@@ -122,12 +200,141 @@ in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 blocked test-sandbox "${bridge%/*}:8443" || fail "after a second up, the sandbox reaches the host, or not github.com"
 
 in_vm t3-sandbox version
-in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe
+# Limits apply live: the sandbox's init keeps its PID while its cgroup
+# changes, and Incus brings them back after a restart.
+limits() { in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox limits "$@"; }
+cg() { in_vm incus exec test-sandbox -- cat "/sys/fs/cgroup/$1"; }
+# Polls: Incus applies a CPU count through its scheduler, after the change returns.
+cpus_are() {
+  for _ in $(seq 30); do
+    [[ $(in_vm incus exec test-sandbox -- nproc) == "$1" ]] && return
+    sleep 1
+  done
+  return 1
+}
+pid() { in_vm incus list test-sandbox --format csv --columns p; }
+host_cpus=$(in_vm nproc)
+# The defaults: 16 GiB, every CPU, and cpu.weight 1 (low priority).
+[[ $(cg memory.max) == 17179869184 && $(cg cpu.weight) == 1 ]]
+cpus_are "$host_cpus"
+init=$(pid)
+limits memory=4GiB cpus=2 priority=normal
+[[ $(cg memory.max) == 4294967296 && $(cg cpu.weight) == 100 ]]
+cpus_are 2
+[[ $(pid) == "$init" ]]
+for bad in memory=4 memory=lots cpus=0 "cpus=$((host_cpus + 1))" priority=high disk=1GiB; do
+  if limits "$bad" 2>/dev/null; then echo "accepted $bad" >&2; exit 1; fi
+done
+# 2 GiB in tmpfs, which the kernel can't reclaim, so a 1 GiB limit is refused.
+in_vm incus exec test-sandbox -- sh -c 'head -c 2G /dev/zero >/dev/shm/fill'
+if limits memory=1GiB; then echo "accepted a limit below use" >&2; exit 1; fi
+in_vm incus exec test-sandbox -- rm /dev/shm/fill
+[[ $(cg memory.max) == 4294967296 && $(pid) == "$init" ]]
+in_vm incus restart test-sandbox
+# Boot work would skew the CPU measurement below.
+in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
+in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+# T3 comes back by itself, as after a host reboot.
+t3_on_loopback_only
+[[ $(cg memory.max) == 4294967296 && $(cg cpu.weight) == 100 ]]
+cpus_are 2
+# reset drops the overrides and applies the settings as they are now, also
+# to a sandbox from 0.1.2, which had its memory limit on the profile.
+in_vm incus profile set t3-sandbox limits.memory=16GiB
+in_vm incus config unset test-sandbox limits.memory
+in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_MEMORY=6GiB t3-sandbox limits reset
+[[ $(cg memory.max) == 6442450944 && $(cg cpu.weight) == 1 ]]
+cpus_are "$host_cpus"
+in_vm incus profile unset t3-sandbox limits.memory
+limits reset
+[[ $(cg memory.max) == 17179869184 ]]
+limits
+in_vm bash /root/t3-sandbox/test/cpu-priority.sh test-sandbox
+# Upgrading from 0.1.2, `up` gives every instance that inherits the memory
+# limit from the shared profile its own copy before removing it there, and
+# keeps overrides.
+in_vm incus profile set t3-sandbox limits.memory=16GiB
+in_vm incus config unset test-sandbox limits.memory
+in_vm sh -c 'incus create images:ubuntu/26.04 legacy --profile default --profile t3-sandbox </dev/null'
+limits cpus=2
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+[[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
+[[ $(cg memory.max) == 17179869184 ]]
+cpus_are 2
+limits reset
+in_vm incus delete legacy
 # Not grep -q: it would exit before the listing ends, and pipefail reports
 # the SIGPIPE.
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null
+# The desktop starts on demand, an agent can drive it, and stopping it leaves
+# nothing running.
+in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop
+in_vm incus file push /root/t3-sandbox/test/desktop-agent.sh test-sandbox/tmp/desktop-agent.sh
+in_vm incus exec test-sandbox -- su - agent -c 'bash /tmp/desktop-agent.sh'
+in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop stop
+in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session|xfconfd"'
+
+echo "== stay awake"
+# The service that the package (on NixOS, the module) installs holds a logind
+# idle inhibitor while the sandbox runs, without a login session: the VM has
+# none. Counted by WHO and WHAT, the first and sixth columns; fails if it
+# can't list them.
+inhibitors() {
+  local out
+  out=$(in_vm systemd-inhibit --list --no-legend --no-pager) || return 1
+  awk '$1 == "t3-sandbox" && $6 == "idle"' <<<"$out" | wc -l
+}
+# Polls: the service checks every 30 seconds.
+inhibitors_are() {
+  for _ in $(seq 120); do
+    [[ $(inhibitors) == "$1" ]] && return
+    sleep 1
+  done
+  echo "expected $1 idle inhibitors from t3-sandbox, found $(inhibitors)" >&2
+  in_vm systemctl status t3-sandbox-stay-awake --no-pager -n 30 || true
+  return 1
+}
+awake() { in_vm bash "$share/host/stay-awake.sh" set test-sandbox "$@"; }
+# T3_SANDBOX_STAY_AWAKE unset, 0, a typo, then 1.
+awake ''
+inhibitors_are 1
+awake 0
+inhibitors_are 0
+if awake off 2>/dev/null; then echo "accepted T3_SANDBOX_STAY_AWAKE=off" >&2; exit 1; fi
+awake 1
+inhibitors_are 1
+in_vm incus stop test-sandbox
+inhibitors_are 0
+in_vm incus start test-sandbox
+inhibitors_are 1
+# After a host reboot, Incus starts the sandbox (boot.autostart) and systemd
+# the service.
+incus restart "$vm"
+timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com' >/dev/null 2>&1; do sleep 3; done"
+inhibitors_are 1
+
+echo "== disk cap"
+# Write 6 GiB and keep it only in a snapshot, then fill the sandbox until its
+# disk is full. Since before the pool existed, the host has lost at most the
+# pool's 20 GiB, snapshots included, plus 2 GiB for Incus's image store and
+# database. (Incus can't snapshot a full sandbox: it fails to write
+# backup.yaml.)
+in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M count=6144 2>/dev/null && sync'
+in_vm incus snapshot create test-sandbox fill </dev/null
+in_vm incus exec test-sandbox -- rm /fill
+# dd stops when the disk is full.
+in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M 2>/dev/null; sync'
+# Under 1 GiB left: the fill stopped at the limit, not for another reason.
+left=$(in_vm incus exec test-sandbox -- df -B1 --output=avail / | tail -1)
+((left < 1 << 30)) || { echo "the fill stopped with $((left >> 20)) MiB left" >&2; exit 1; }
+after=$(host_free)
+lost=$((before - after))
+echo "the host lost $((lost >> 20)) MiB to a full sandbox and its snapshots"
+((lost <= 22 << 30)) || { echo "more than the 20 GiB pool" >&2; exit 1; }
+# Also when the sandbox filled the host before reaching 20 GiB.
+((after >= 1 << 30)) || { echo "the host has $((after >> 20)) MiB left" >&2; exit 1; }
 # Uninstall needs the sandbox gone; destroy would also log out of a tailnet
 # this one never joined.
 in_vm incus delete --force test-sandbox
 echo y | in_vm bash "$share/host/uninstall.sh"
-echo "PASS $image"
+echo "PASS $image${btrfs:+ ($btrfs)}"

@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -34,6 +36,20 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD origin/main
           test "v$(sed -n 's/^version=//p' bin/t3-sandbox)" = "$GITHUB_REF_NAME"
+      # The host tests take about 10 minutes and test none of these files, so a
+      # pull request that changes only them skips the tests. Pushes always run them.
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        # --no-renames lists a moved file's old path too, so moving a test into
+        # docs/ still runs the tests. A failed diff fails the step, not skips.
+        run: |
+          code=true
+          if [ -n "$BASE" ]; then
+            files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)
+            printf '%s\n' "$files" | grep -qvE '^(docs/.*|README\.md|TODO\.md|LICENSE)$' || code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
       - run: nix develop -c make check packages
       - run: nix build --no-link
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -46,6 +62,7 @@ jobs:
   # sandbox's ~500 MB of tools far faster than a home connection does.
   host:
     needs: build
+    if: needs.build.outputs.code == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -56,6 +73,14 @@ jobs:
           - images:fedora/45/cloud
           - images:archlinux/cloud
           - images:nixos/26.11
+        # Two jobs on a btrfs /var/lib, as Fedora and many Arch
+        # installs have: Fedora sets up from scratch, Arch moves the pool
+        # 0.1.2 made with migrate-storage.
+        include:
+          - image: images:fedora/45/cloud
+            args: btrfs
+          - image: images:archlinux/cloud
+            args: btrfs-legacy
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -64,9 +89,18 @@ jobs:
         with:
           name: packages-${{ github.sha }}
           path: out/packages
+      # test/ci-incus.sh says why. A new key each week picks up package
+      # updates; the previous week's cache supplies everything unchanged.
+      - id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ci-apt
+          key: ci-apt-${{ hashFiles('test/ci-incus.sh') }}-${{ steps.week.outputs.week }}
+          restore-keys: ci-apt-${{ hashFiles('test/ci-incus.sh') }}-
       - name: Set up Incus with KVM
         run: bash test/ci-incus.sh
-      - run: sudo bash test/host-setup.sh "${{ matrix.image }}"
+      - run: sudo bash test/host-setup.sh "${{ matrix.image }}" ${{ matrix.args }}
 
   # The only job with the signing key, and it waits for a reviewer other than
   # the tag's pusher (the `release` environment).
