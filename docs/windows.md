@@ -157,9 +157,9 @@ Keep WSL's default NAT mode. The sandbox then sits behind two NAT layers. Mirror
 network and is untested with Incus bridges.
 
 On the home LAN, expect Tailscale relays (DERP) only. The LAN block hides the sandbox's LAN address, so a device on
-the same LAN can reach it directly only through hairpin NAT on the router. In the spike, every path to and from the
-sandbox went through DERP, with Windows' Tailscale on or off, and a 256 MiB download through T3's HTTPS ran at about
-1.4 MB/s.
+the same LAN gets a direct path only if the router supports hairpin NAT, and otherwise goes through DERP or a peer
+relay (untested). In the spike, every path to and from the sandbox went through DERP, with Windows' Tailscale on or
+off, and a 256 MiB download through T3's HTTPS ran at about 1.4 MB/s.
 
 WSL's network interface has an MTU of 1280, which Tailscale's docs call "not large enough for Tailscale to
 function". When tailscaled runs in the distro, it raises that interface to 1340
@@ -299,7 +299,8 @@ day. Gates 2 and 8 wait for the start-at-boot task and the installer.
    the README's known gap for port 53, which adds nothing because the bridge's DNS forwards there anyway.
 5. **Tailscale: passed.** `netcheck` found UDP and the nearest DERP region with Windows' Tailscale on and off.
    `tailscale ping` in both directions answered through DERP only. A 256 MiB file through T3's HTTPS arrived intact
-   in both states, and 1340-byte packets leave the sandbox, so the 1340 MTU drops nothing.
+   in both states. Packets of 1340 bytes leave the sandbox and larger ones get "fragmentation needed", so path MTU
+   discovery works. No direct path formed, so WireGuard over a direct UDP path went untested.
 6. **Resources: passed.** Under 16 busy loops, a 10 GiB process and a loaded nested VM, `limits cpus=2` freed
    Windows' CPU within ten seconds, and freed memory went back to Windows in about 20 seconds (see
    [Memory, CPU and gaming](#memory-cpu-and-gaming)).
