@@ -32,6 +32,12 @@ try {
   Remove-Item $log
   Assert (Invoke-BootTask 3) 'a start line counts when the log didn''t exist before'
 
+  # A run that never gets to write its log: polling a missing file mustn't throw.
+  Remove-Item $log
+  $script:onStart = { }
+  Assert (-not (Invoke-BootTask 3)) 'a run that writes no log fails'
+  $script:onStart = { Add-Started }
+
   # keep-running.ps1 deletes a log over 1 MB when it starts.
   Add-Content $log (('x' * 100) + "`n" + ('x' * 100))
   $script:onStart = { Remove-Item $log; Add-Started }
