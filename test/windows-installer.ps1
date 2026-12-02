@@ -102,7 +102,7 @@ do {
 $taskLog
 Assert ((Get-ScheduledTask -TaskName 't3-sandbox').State -eq 'Running') 'the boot task keeps running'
 Assert ($system -match 'powershell') 'the boot task keeps the PC awake'
-Assert ($taskLog -match 'restarted tailscaled') 'a boot task started while the distro runs restarts tailscaled'
+Assert ($taskLog -match 'restarted tailscaled') 'a boot task started while the distro runs tries to restart tailscaled (the runner has no sandbox, so only the attempt shows)'
 
 Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\uninstall.ps1" -Yes
 Assert (-not (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue)) 'uninstall removes the task'
