@@ -1,7 +1,7 @@
 # Windows hosts: design
 
 Status: proposal. Nothing here is built yet. A hands-on spike on a real Windows 11 machine decides whether it ships;
-gates 1 and 3 to 7 have passed, and 2 and 8 remain (see [Results](#results)).
+gates 1 and 3 to 7 have passed, gate 4 with one exception, and 2 and 8 remain (see [Results](#results)).
 
 ## Goal
 
@@ -148,18 +148,17 @@ The sandbox's VMs are at the first level, but a test that boots VMs inside its V
 
 The container shares the WSL kernel, so passing `/dev/kvm` and the vsock devices into it adds no hypervisor layer.
 vhost-vsock loads after `wsl --update` ([#40332](https://github.com/microsoft/WSL/issues/40332)); a 2024 report of
-Incus VMs failing ([#11167](https://github.com/microsoft/WSL/discussions/11167)) predates that. Nobody has published a
-report of Incus VMs working inside a container under WSL.
+Incus VMs failing ([#11167](https://github.com/microsoft/WSL/discussions/11167)) predates that. Nobody had published a
+report of Incus VMs working inside a container under WSL; the spike's gate 1 booted one (see [Results](#results)).
 
 ## Networking and the LAN block
 
 Keep WSL's default NAT mode. The sandbox then sits behind two NAT layers. Mirrored mode exposes more of the host
 network and is untested with Incus bridges.
 
-On the home LAN, expect Tailscale relays (DERP) only. The LAN block hides the sandbox's LAN address, so a device on
-the same LAN gets a direct path only if the router supports hairpin NAT, and otherwise goes through DERP or a peer
-relay (untested). In the spike, every path to and from the sandbox went through DERP, with Windows' Tailscale on or
-off, and a 256 MiB download through T3's HTTPS ran at about 1.4 MB/s.
+From a device on the same LAN, expect DERP unless the router supports hairpin NAT, for the reason the README's LAN
+block section gives. In the spike, every path to and from the sandbox went through DERP, with Windows' Tailscale on
+or off, and a 256 MiB download through T3's HTTPS ran at about 1.4 MB/s.
 
 WSL's network interface has an MTU of 1280, which Tailscale's docs call "not large enough for Tailscale to
 function". When tailscaled runs in the distro, it raises that interface to 1340
@@ -178,8 +177,8 @@ gateway, Windows' LAN address, the distro or the router, while github.com still 
 Windows' tailnet address (100.64.0.0/10) is in the blocked ranges too, but the block covers it only while the
 sandbox's own Tailscale is down. While it runs, tailnet addresses route over the sandbox's `tailscale0`, which never
 crosses the bridge or its ACL. The sandbox then reaches Windows as any tailnet device can. On the spike machine,
-Windows' firewall let the tailnet reach SSH (opened for the spike) and ports 135, 445 (SMB) and 5040, which it closes
-to the LAN. Only tailnet policy can close that (see [Open questions](#open-questions)).
+Windows' firewall let the tailnet reach SSH, which the spike opened to the LAN as well, and ports 135, 445 (SMB) and
+5040, which it closes to the LAN. Tailnet policy can close that (see [Open questions](#open-questions)).
 
 ## Disk
 
@@ -284,22 +283,24 @@ The spike ran on 2026-12-02 on a Windows 11 machine with an AMD Ryzen 7 9700X, W
 3 to 7 used the `login-free-up` branch (#26) merged with the LAN block (#12), installed in the distro.
 
 1. **KVM: passed.** After a cold reboot, with no manual `modprobe`, `/dev/kvm` was in the distro, and QEMU ran with
-   KVM and vsock. An Incus VM inside the sandbox booted to its first exec in 19.4 seconds. No Linux boot of the same
-   machine was timed, so there's no comparison. The VM needed `ovmf`, `qemu-utils` and `qemu-system-modules-spice`
-   installed in the sandbox first, which provisioning leaves out on Linux hosts too.
+   KVM and vsock. An Incus VM inside the sandbox booted to its first exec in 19.4 seconds. The VM needed `ovmf`,
+   `qemu-utils` and `qemu-system-modules-spice` installed in the sandbox first, which provisioning leaves out on Linux
+   hosts too. Two parts weren't run: the repo's host test inside the sandbox with `T3_SANDBOX_VMS=1`, and a timed
+   boot on the same machine's Linux install, so there's no comparison.
 2. **Lifecycle: not run.** It waits for the start-at-boot task.
 3. **Unchanged scripts: passed.** `t3-sandbox up`, run again on an existing sandbox, asked nothing and ended with one
    pairing link. It moved the running sandbox onto the LAN block's bridge without breaking Tailscale or Serve. With
-   Windows' Tailscale off, `doctor` failed two checks: T3, as [Architecture](#architecture) predicts, and
-   stay-awake, which doesn't fit WSL. setup.sh's kernel modules check passes because WSL mounts its modules
-   at `/usr/lib/modules/<version>`, and btrfs, loop, bridge, tun, KVM and vhost-vsock need no `modprobe`. The pool
-   is btrfs on a loop file as on Linux, and nftables renders the LAN block's ACL. The sandbox's timezone matched
-   Windows', so the nightly update runs at local night. AppArmor is off (see [Security](#security)). A first `up`
-   on a fresh distro wasn't covered; it needs a Tailscale login and belongs to gate 8.
-4. **LAN block: passed, except Windows' tailnet address.** A container on Incus's default bridge reached every
-   target, so each refusal counts. The sandbox couldn't reach the Windows gateway, Windows' LAN address, the distro,
-   the router or another sandbox. It reached Windows' tailnet address over its own Tailscale (see
-   [Networking](#networking-and-the-lan-block)). It also reaches WSL's DNS proxy on port 53 of a distro address,
+   Windows' Tailscale off, `doctor` failed two checks. T3 failed as [Architecture](#architecture) predicts. Stay-awake
+   failed because `make install`, which the spike used, doesn't install the stay-awake service; with the service
+   installed, the check would pass without keeping Windows awake. The kernel modules check in setup.sh passes because
+   WSL mounts its modules at `/usr/lib/modules/<version>`, and btrfs, loop, bridge, tun, KVM and vhost-vsock need no
+   `modprobe`. The pool is btrfs on a loop file as on Linux, and nftables renders the LAN block's ACL. The sandbox's
+   timezone matched Windows', so the nightly update runs at local night. AppArmor is off (see [Security](#security)).
+   A first `up` on a fresh distro wasn't covered; it needs a Tailscale login and belongs to gate 8.
+4. **LAN block: passed, except Windows' tailnet address.** A container on Incus's default bridge reached every target,
+   so each refusal counts. The sandbox couldn't reach the Windows gateway, Windows' LAN address, the distro or the
+   router, and another sandbox couldn't reach the sandbox. It reached Windows' tailnet address over its own Tailscale
+   (see [Networking](#networking-and-the-lan-block)). It also reaches WSL's DNS proxy on port 53 of a distro address,
    the README's known gap for port 53, which adds nothing because the bridge's DNS forwards there anyway.
 5. **Tailscale: passed.** `netcheck` found UDP and the nearest DERP region with Windows' Tailscale on and off.
    `tailscale ping` in both directions answered through DERP only. A 256 MiB file through T3's HTTPS arrived intact
@@ -314,8 +315,8 @@ The spike ran on 2026-12-02 on a Windows 11 machine with an AMD Ryzen 7 9700X, W
 
 Known gaps the spike found, to fix before Windows ships:
 
-- `doctor` checks T3 from the host and stay-awake through logind, which both fail on WSL (see
-  [Architecture](#architecture)).
+- `doctor` checks T3 from the host, which fails on WSL, and stay-awake through logind, which can pass on WSL without
+  keeping Windows awake (see [Architecture](#architecture)).
 - `t3-sandbox limits` drops the whole command when one setting is refused, so `limits cpus=2 memory=6GiB` changes no
   CPUs while memory is in use. It should apply the valid settings and report the refused one.
 - Incus VMs in the sandbox need `ovmf`, `qemu-utils` and `qemu-system-modules-spice`, which provisioning doesn't
