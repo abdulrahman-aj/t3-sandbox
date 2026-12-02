@@ -44,6 +44,6 @@ sudo --preserve-env=HOME ~/.local/bin/t3 browser setup
 # a service that exists but never installs one. A new service listens on
 # 127.0.0.1 only (install writes T3CODE_LAN=false to ~/.t3/service.env), and
 # `t3 update` repoints it at each new version, so the nightly update keeps it
-# current. A no-op once it's installed and current, so re-provisioning never
-# starts a second server on the port.
-t3 service install
+# current. Only when none is installed: re-provisioning leaves a running
+# service alone, and install would refuse one newer than this CLI.
+t3 status --json | jq -e .service.installed >/dev/null || t3 service install
