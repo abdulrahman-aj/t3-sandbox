@@ -280,10 +280,14 @@ If gate 1 or 2 fails, try the Hyper-V fallback on the same machine before giving
 
 ### Results
 
-Gates 3 to 7 ran on 2026-12-02 on a Windows 11 machine with an AMD CPU, WSL 3.0.5 and its 6.18 kernel, with the
-`login-free-up` branch (#26) merged with the LAN block (#12) installed in the distro. Gate 1 passed earlier that
-day. Gates 2 and 8 wait for the start-at-boot task and the installer.
+The spike ran on 2026-12-02 on a Windows 11 machine with an AMD Ryzen 7 9700X, WSL 3.0.5 and its 6.18 kernel. Gates
+3 to 7 used the `login-free-up` branch (#26) merged with the LAN block (#12), installed in the distro.
 
+1. **KVM: passed.** After a cold reboot, with no manual `modprobe`, `/dev/kvm` was in the distro, and QEMU ran with
+   KVM and vsock. An Incus VM inside the sandbox booted to its first exec in 19.4 seconds. No Linux boot of the same
+   machine was timed, so there's no comparison. The VM needed `ovmf`, `qemu-utils` and `qemu-system-modules-spice`
+   installed in the sandbox first, which provisioning leaves out on Linux hosts too.
+2. **Lifecycle: not run.** It waits for the start-at-boot task.
 3. **Unchanged scripts: passed.** `t3-sandbox up`, run again on an existing sandbox, asked nothing and ended with one
    pairing link. It moved the running sandbox onto the LAN block's bridge without breaking Tailscale or Serve. With
    Windows' Tailscale off, `doctor` failed two checks: T3, as [Architecture](#architecture) predicts, and
@@ -306,6 +310,7 @@ day. Gates 2 and 8 wait for the start-at-boot task and the installer.
    [Memory, CPU and gaming](#memory-cpu-and-gaming)).
 7. **Disk: passed.** Discards reach the distro's ext4, and a compact returns the space (see [Disk](#disk)). After
    `wsl --terminate` and a restart, the sandbox ran within 7 seconds and T3 answered within 13.
+8. **Installer replay: not run.** It waits for the installer.
 
 Known gaps the spike found, to fix before Windows ships:
 
@@ -313,6 +318,8 @@ Known gaps the spike found, to fix before Windows ships:
   [Architecture](#architecture)).
 - `t3-sandbox limits` drops the whole command when one setting is refused, so `limits cpus=2 memory=6GiB` changes no
   CPUs while memory is in use. It should apply the valid settings and report the refused one.
+- Incus VMs in the sandbox need `ovmf`, `qemu-utils` and `qemu-system-modules-spice`, which provisioning doesn't
+  install, on Linux hosts too.
 - After the sandbox restarts, its agent user can't open `/dev/kvm` or `/dev/vhost-vsock`, on Linux hosts too. A
   separate fix is in progress.
 
