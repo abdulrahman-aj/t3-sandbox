@@ -134,7 +134,7 @@ stopped.
 | Command | Does |
 | --- | --- |
 | `t3-sandbox shell` | Shell as the `agent` user |
-| `t3-sandbox doctor` | Check that the sandbox and T3 work and the sandbox updated in the last two days, with a fix for each failure. It also says which agents T3 last saw signed in, which never counts as a failure |
+| `t3-sandbox doctor` | Check that the sandbox and T3 work and the sandbox updated in the last two days, with a fix for each failure. It also says which agents are signed in, as T3 last saw (OpenCode Go: whether its key is there), which never counts as a failure |
 | `t3-sandbox pair` | Print a fresh pairing link |
 | `t3-sandbox desktop` | Start the sandbox's desktop and print its address (see [Desktop](#desktop)) |
 | `t3-sandbox desktop stop` | Stop the desktop |

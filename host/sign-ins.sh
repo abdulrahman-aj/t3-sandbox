@@ -41,8 +41,11 @@ sign_in() {
   # T3 says opencode 2.x is signed in whenever it lists models, and it lists
   # free ones with no key at all. So this checks for the key itself.
   if [[ $1 == opencode ]]; then
-    seen='' state=unauthenticated
-    as_agent 'opencode auth list 2>/dev/null | grep -q "OpenCode Go"' && state=authenticated
+    # Decided in the sandbox, so a failed incus exec (a stopped sandbox)
+    # reads as unknown rather than signed out.
+    seen=''
+    state=$(as_agent 'if opencode auth list 2>/dev/null | grep -q "OpenCode Go"; then echo authenticated; else echo unauthenticated; fi') ||
+      state=unknown
     return 0
   fi
   # The others: the status T3 caches per provider, since the CLIs can't
@@ -102,7 +105,7 @@ case $mode in
       case $state in
         authenticated) echo "ok    $label is signed in$seen" ;;
         unauthenticated) echo "info  $label isn't signed in$seen  ->  $how" ;;
-        *) echo "info  $label: T3 hasn't reported a sign-in  ->  $how" ;;
+        *) echo "info  Couldn't tell whether $label is signed in  ->  $how" ;;
       esac
     done
     ;;
