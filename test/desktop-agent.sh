@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What an agent does with the desktop, as sandbox/AGENTS.md tells it to:
+# What an agent does with the desktop, as the t3-sandbox skill tells it to:
 # click into a terminal, type a command, and take a screenshot. Runs in the
 # sandbox as the agent user, with the desktop started; test/host-setup.sh
 # runs it.
@@ -21,7 +21,7 @@ timeout 10 sh -c "until [ -e $mark ]; do sleep 0.2; done"
 
 # An all-black 1280x800 screen compresses to a few KB; the panel, icons and
 # terminal take it well past this. Retried: XFCE paints a moment after
-# input, as AGENTS.md warns agents.
+# input, as the t3-sandbox skill warns agents.
 shot=/tmp/desktop-$$.png
 for _ in {1..20}; do
   scrot -o "$shot"

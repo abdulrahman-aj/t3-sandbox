@@ -49,7 +49,7 @@ unset DBUS_SESSION_BUS_ADDRESS
 dbus-launch --exit-with-session startxfce4 &
 session=$!
 # Up once the desktop window is mapped. It paints a moment later, which
-# AGENTS.md tells agents to wait for.
+# the t3-sandbox skill tells agents to wait for.
 timeout 30 sh -c 'until xdotool search --onlyvisible --class xfdesktop >/dev/null 2>&1; do sleep 0.2; done'
 NOTIFY_SOCKET=$notify systemd-notify --ready
 

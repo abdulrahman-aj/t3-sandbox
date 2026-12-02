@@ -184,7 +184,9 @@ if [[ $action != show ]]; then
   # the kernel drops cache, then kills processes in the sandbox (maybe T3 or
   # an agent) until the rest fits. Refused instead, with 10% headroom so the
   # programs' own files still fit in cache. Any state but stopped: Incus
-  # also applies limits to a frozen (paused) container.
+  # also applies limits to a frozen (paused) container. The other keys are
+  # refused with it, as for any invalid argument, so a command applies whole
+  # or not at all and the user never has to work out which half stuck.
   if [[ $state != STOPPED ]]; then
     target_bytes=$(bytes "${target[memory]}")
     current_bytes=$(bytes "${effective[memory]}" || echo $((1 << 62)))
@@ -195,7 +197,8 @@ if [[ $action != show ]]; then
       if ((target_bytes < need)); then
         die "memory=${target[memory]} is below the $(human "$held") that $name's processes hold. The kernel" \
           "would kill processes in the sandbox, maybe T3 or an agent, until they fit. Pick" \
-          "$(((need >> 30) + 1))GiB or more, or stop work in the sandbox first."
+          "$(((need >> 30) + 1))GiB or more, or stop work in the sandbox first. Nothing changed. To take load" \
+          "off the host now, lower cpus alone, which applies at once and kills nothing."
       fi
     fi
   fi

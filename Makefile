@@ -24,7 +24,7 @@ install:
 	install -Dm644 completions/_t3-sandbox $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_t3-sandbox
 
 check:
-	shellcheck bin/t3-sandbox completions/t3-sandbox.bash host/*.sh package/*.sh sandbox/*.sh test/*.sh release/*.sh
+	shellcheck bin/t3-sandbox completions/t3-sandbox.bash host/*.sh package/*.sh sandbox/*.sh test/*.sh release/*.sh windows/*.sh
 	bash test/tailnet-policy.sh
 	bash test/https-connects.sh
 
