@@ -292,6 +292,9 @@ replacing them. The `t3-sandbox` skill ([sandbox/skills/t3-sandbox](sandbox/skil
 how-tos for updates, snapshots, VMs, the desktop and sending fixes as pull requests to this repo, and `up` links it
 into each agent's skills folder. agy has no system config that T3 passes on, so it reads the rules from the skill's
 description. Nothing writes your own instruction files, and a skill of yours named `t3-sandbox` wins over this one.
+A skills folder reached through a link, the folder itself or a parent such as `~/.gemini`, is in your own tree, so
+`up` skips it and prints a line saying so; for agy, that means no sandbox rules. To fix it, link your skills into
+the folder one by one instead of linking the whole folder.
 
 Memory, CPUs and CPU priority have [limits](#limits) you can change. Deferred decisions are in
 [TODO.md](TODO.md).

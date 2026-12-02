@@ -98,7 +98,8 @@ skill_description() {
 }
 check skill-description skill_description
 # In a home with the user's own skills: their t3-sandbox folder stays as it
-# is, a stale link into our tree goes, a link elsewhere stays, nothing lands
+# is, a stale link into our tree goes, a link elsewhere stays (even one whose
+# text starts with our tree's path but leads out of it), nothing lands
 # in a dotfiles tree that ~/.config/opencode links to, and the other folders
 # get the skill.
 skills_respect_user() {
@@ -107,12 +108,13 @@ skills_respect_user() {
   mkdir -p "${own%/*}" "$h/.claude/skills" "$h/elsewhere/mine" "$h/dotfiles/opencode" "$h/.config" &&
     echo 'my own' >"$own" || return
   ln -s "$skills/gone" "$h/.claude/skills/gone" && ln -s "$h/elsewhere/mine" "$h/.claude/skills/mine" &&
+    ln -s "$skills/../../../../..$h/elsewhere/mine" "$h/.claude/skills/out" &&
     ln -s ../dotfiles/opencode "$h/.config/opencode" || return
   before=$(stat -c '%i %s %y' "$own") || return
   HOME=$h bash /usr/local/share/t3-sandbox/link-skills.sh || return
   [[ $(stat -c '%i %s %y' "$own") == "$before" && ! -L ${own%/*} ]] &&
     [[ ! -e $h/.claude/skills/gone && ! -L $h/.claude/skills/gone ]] &&
-    [[ $(readlink "$h/.claude/skills/mine") == "$h/elsewhere/mine" ]] &&
+    [[ $(readlink "$h/.claude/skills/mine") == "$h/elsewhere/mine" && -L $h/.claude/skills/out ]] &&
     [[ -z $(ls -A "$h/dotfiles/opencode") ]] &&
     [[ -f $h/.claude/skills/t3-sandbox/SKILL.md && -f $h/.gemini/config/skills/t3-sandbox/SKILL.md ]]
 }

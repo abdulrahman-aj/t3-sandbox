@@ -36,6 +36,8 @@ dirs=(
 )
 
 home=$(realpath "$HOME")
+# Judged by where a link resolves, not its text, which `..` can lead astray.
+ours() { [[ -L $1 && $(realpath -m "$1") == "$(realpath -m "$skills")"/* ]]; }
 for dir in "${dirs[@]}"; do
   # A folder reached through a link, itself or a parent such as ~/.gemini
   # (stow folds folders, dotfiles link them), is in the user's tree, which a
@@ -46,7 +48,7 @@ for dir in "${dirs[@]}"; do
   fi
   mkdir -p "$dir"
   for link in "$dir"/*; do
-    if [[ -L $link && $(readlink "$link") == "$skills"/* && ! -d $skills/${link##*/} ]]; then
+    if ours "$link" && [[ ! -d $skills/${link##*/} ]]; then
       rm "$link"
     fi
   done
@@ -54,7 +56,7 @@ for dir in "${dirs[@]}"; do
     [[ -d $skill ]] || continue
     skill=${skill%/}
     link=$dir/${skill##*/}
-    if [[ ! -e $link && ! -L $link ]] || [[ $(readlink "$link") == "$skills"/* ]]; then
+    if [[ ! -e $link && ! -L $link ]] || ours "$link"; then
       ln -sfn "$skill" "$link"
     fi
   done
