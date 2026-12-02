@@ -85,7 +85,7 @@ check note-agy cmp ~/.gemini/GEMINI.md "$note"
 # and whether readable or not, and provisioning goes on. $1 names the home,
 # $2 is the mode of the user's file and $3 is "link" for a link to it.
 agy_leaves_own() {
-  local h=$tmp/agy-$1 own
+  local h=$tmp/agy-$1 own before
   mkdir -p "$h/.gemini" "$h/config" || return
   if [[ $3 == link ]]; then
     own=$h/config/GEMINI.md
@@ -94,9 +94,11 @@ agy_leaves_own() {
     own=$h/.gemini/GEMINI.md
   fi
   echo 'my own rule' >"$own" && chmod "$2" "$own" || return
+  # Inode, size and modification time: any write or replacement changes one.
+  before=$(stat -c '%i %s %y' "$own") || return
   HOME=$h bash /usr/local/share/t3-sandbox/agy-note.sh || return
-  chmod u+r "$own"
-  [[ $(<"$own") == 'my own rule' ]] && { [[ $3 != link ]] || [[ $(readlink "$h/.gemini/GEMINI.md") == ../config/GEMINI.md ]]; }
+  [[ $(stat -c '%i %s %y' "$own") == "$before" ]] &&
+    { [[ $3 != link ]] || [[ $(readlink "$h/.gemini/GEMINI.md") == ../config/GEMINI.md ]]; }
 }
 check note-agy-own-link agy_leaves_own link 0644 link
 check note-agy-own-unreadable agy_leaves_own unreadable 0000 file

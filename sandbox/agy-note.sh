@@ -15,7 +15,8 @@ gemini=~/.gemini/GEMINI.md
 
 [[ $(readlink "$gemini") == "$note" ]] && exit 0
 if [[ -e $gemini || -L $gemini ]]; then
-  echo "Didn't add the sandbox note for agy, since $gemini is yours. To add it yourself: cat $note >>$gemini" >&2
+  printf "Didn't add the sandbox note for agy, since %s is yours. To add it yourself: cat %q >>%q\n" \
+    "$gemini" "$note" "$gemini" >&2
   exit 0
 fi
 { mkdir -p ~/.gemini && ln -s "$note" "$gemini"; } 2>/dev/null ||
