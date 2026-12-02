@@ -215,10 +215,12 @@ in_vm incus profile set t3-sandbox limits.memory=16GiB
 in_vm incus config unset test-sandbox limits.memory
 in_vm sh -c 'incus create images:ubuntu/26.04 legacy --profile default --profile t3-sandbox </dev/null'
 limits cpus=2
-# Also T3_SANDBOX_AGENTS: this run picks two agents, so the other two go.
+# Also T3_SANDBOX_AGENTS: this run picks two agents, so the other two stop
+# running. Run, not looked up: mise keeps a version that a process (here T3's
+# provider check) still uses, and its shim, until nothing does.
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04 '' '' '' claude,opencode
 in_vm incus exec test-sandbox -- su - agent -c \
-  'command -v claude && command -v opencode && ! command -v codex && ! command -v agy' >/dev/null
+  'claude --version && opencode --version && ! codex --version && ! agy --version' >/dev/null 2>&1
 [[ $(in_vm bash "$share/host/sign-ins.sh" test-sandbox claude,opencode doctor </dev/null | wc -l) == 2 ]]
 [[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
 [[ $(cg memory.max) == 17179869184 ]]
