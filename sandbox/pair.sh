@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print a one-time link that pairs T3 with this sandbox, and nothing else.
-# Runs as the agent user, for `t3-sandbox up` and `t3-sandbox pair`. Not
+# bin/t3-sandbox runs it as the agent user, for `up` and `pair`. Not
 # `t3 pair --tailscale`, which also prints an app link, the token and a QR
 # code: one link is all you need, and it's the one to paste.
 set -euo pipefail

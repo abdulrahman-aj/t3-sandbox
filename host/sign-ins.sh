@@ -19,7 +19,7 @@ as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 IFS=, read -ra agents <<<"$agents"
 
 # How T3 v0.1.13 signs each agent in. Its settings sign in only Antigravity:
-# for Codex they offer "Connect with ChatGPT", which swaps mise's codex for
+# for Codex they offer "Continue with ChatGPT", which swaps mise's codex for
 # one T3 downloads and manages. The rest sign in from T3's terminal, which
 # runs in the sandbox; --device-auth because the browser isn't there.
 # Sets label, and command (empty for Antigravity).
@@ -34,19 +34,29 @@ describe() {
   esac
 }
 
-# The sign-in state T3 last saw (authenticated, unauthenticated or unknown),
-# from the status it caches per provider. That's what matters, and the CLIs
-# can't always tell: agy's login lives in a profile private to T3, and T3
-# keeps its own Codex login if you connect ChatGPT in its settings. Internal
-# files: if T3 moves them, this says unknown.
-t3_sees() {
+# Sets state (authenticated, unauthenticated or unknown) and seen, which says
+# where that came from.
+sign_in() {
   local id
+  # T3 says opencode 2.x is signed in whenever it lists models, and it lists
+  # free ones with no key at all. So this checks for the key itself.
+  if [[ $1 == opencode ]]; then
+    seen='' state=unauthenticated
+    as_agent 'opencode auth list 2>/dev/null | grep -q "OpenCode Go"' && state=authenticated
+    return 0
+  fi
+  # The others: the status T3 caches per provider, since the CLIs can't
+  # always tell. agy's login lives in a profile private to T3, and T3 keeps
+  # its own Codex login if you continue with ChatGPT in its settings.
+  # Internal files: if T3 moves them, this says unknown.
   case $1 in
     claude) id=claudeAgent ;;
     agy) id=antigravity ;;
     *) id=$1 ;;
   esac
-  as_agent "jq -r '.auth.status // \"unknown\"' ~/.t3/caches/$id.json 2>/dev/null || echo unknown"
+  seen=', as T3 last saw'
+  state=$(as_agent "jq -r '.auth.status // \"unknown\"' ~/.t3/caches/$id.json 2>/dev/null || echo unknown") ||
+    state=unknown
 }
 
 case $mode in
@@ -55,31 +65,20 @@ case $mode in
     # Claude and Codex subscriptions rotate their refresh tokens, so a copy
     # would sign this host (or the sandbox) out; each signs in on its own.
     # OpenCode Go is a fixed API key, so copying this host's is safe.
-    sandbox_go=
-    if [[ " ${agents[*]} " == *" opencode "* ]]; then
-      as_agent 'opencode auth list 2>/dev/null | grep -q "OpenCode Go"' && sandbox_go=1
+    if [[ " ${agents[*]} " == *" opencode "* ]] && sign_in opencode && [[ $state != authenticated ]] &&
+      command -v opencode >/dev/null &&
       # Not grep -q: pipefail would fail the pipeline if opencode got SIGPIPE.
-      if [[ -z $sandbox_go ]] && command -v opencode >/dev/null &&
-        opencode auth list 2>/dev/null | grep 'OpenCode Go' >/dev/null; then
-        # The import reports its count on stderr, so that's shown only on
-        # failure. Then the lines below say how to sign in instead.
-        if err=$(opencode auth export 'OpenCode Go' | incus exec "$name" -- su - agent -c 'opencode auth import' 2>&1 >/dev/null); then
-          sandbox_go=1
-        else
-          echo "Couldn't copy this host's OpenCode Go key: $err" >&2
-        fi
-      fi
+      opencode auth list 2>/dev/null | grep 'OpenCode Go' >/dev/null; then
+      # The import reports its count on stderr, so that's shown only on
+      # failure. Then the lines below say how to sign in instead.
+      err=$(opencode auth export 'OpenCode Go' | incus exec "$name" -- su - agent -c 'opencode auth import' 2>&1 >/dev/null) ||
+        echo "Couldn't copy this host's OpenCode Go key: $err" >&2
     fi
-    # The OpenCode Go key, just copied, is checked directly: T3 sees it only
-    # at its next provider check.
     settings='' commands=()
     for agent in "${agents[@]}"; do
       describe "$agent"
-      if [[ $agent == opencode ]]; then
-        [[ -n $sandbox_go ]] && continue
-      elif [[ $(t3_sees "$agent") == authenticated ]]; then
-        continue
-      fi
+      sign_in "$agent"
+      [[ $state == authenticated ]] && continue
       if [[ -n $command ]]; then commands+=("  $command"); else settings=$label; fi
     done
     echo
@@ -99,9 +98,10 @@ case $mode in
       else
         how="sign in from $name's Settings → Providers in T3"
       fi
-      case $(t3_sees "$agent") in
-        authenticated) echo "ok    $label is signed in, as T3 last saw" ;;
-        unauthenticated) echo "info  $label isn't signed in, as T3 last saw  ->  $how" ;;
+      sign_in "$agent"
+      case $state in
+        authenticated) echo "ok    $label is signed in$seen" ;;
+        unauthenticated) echo "info  $label isn't signed in$seen  ->  $how" ;;
         *) echo "info  $label: T3 hasn't reported a sign-in  ->  $how" ;;
       esac
     done

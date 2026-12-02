@@ -75,7 +75,7 @@ from T3, as the lines above the link remind you:
 - Antigravity: open the sandbox's Settings → Providers in T3 and click Sign in.
 - Claude, Codex and OpenCode Go: open a thread on the sandbox in T3 and press Ctrl+J for a terminal, which runs in
   the sandbox. There, run `claude auth login`, `codex login --device-auth` and
-  `opencode auth login 'OpenCode Go'`. T3's settings offer Codex only through "Connect with ChatGPT", which swaps
+  `opencode auth login 'OpenCode Go'`. T3's settings offer Codex only through "Continue with ChatGPT", which swaps
   the sandbox's Codex for one T3 downloads and manages.
 
 Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
