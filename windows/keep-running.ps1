@@ -72,7 +72,7 @@ $woke = $wasRunning
 $asleep = Get-SleepTotal
 while ($true) {
   # Checks for a wake every few seconds, not once a round, so the request is
-  # remade soon after one; the WSL calls below can take a while.
+  # remade soon after one.
   for ($slept = 0; $slept -lt $every -and -not $woke; $slept += 5) {
     Start-Sleep -Seconds 5
     $now = Get-SleepTotal
@@ -81,11 +81,11 @@ while ($true) {
   }
   # After a sleep, Windows ignored a request made before it: on the spike
   # machine the PC slept on its idle timer though the request was still
-  # listed. A request made after the wake worked, so drop it and make it again.
+  # listed. A request made after the wake worked, so drop it here and let the
+  # check below make it again, once it knows the request is still wanted.
   if ($woke -and $awake) {
     [void][T3Sandbox.Power]::SetThreadExecutionState($continuous)
-    [void][T3Sandbox.Power]::SetThreadExecutionState($continuous -bor $systemRequired)
-    Add-LogLine 'woke from sleep; made the keep-awake request again'
+    $awake = $false
   }
 
   # Checked, not started: after a `wsl --shutdown` the sandbox stays down
