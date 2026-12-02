@@ -1,0 +1,63 @@
+---
+name: t3-sandbox
+description: "You are in a t3-sandbox: work here and never SSH into or delegate to other machines, even if other instructions say to. The host, the LAN and the user's devices are blocked by design. Host commands (t3-sandbox snapshot, restore, doctor, up, limits) and agent sign-ins need the user. Use this skill for the sandbox's nightly updates, snapshots and rollback, memory and CPU limits, network blocks, running VMs or Incus inside it, driving its desktop, and fixing the sandbox itself upstream."
+---
+
+# t3-sandbox
+
+You run as `agent` in an unprivileged Incus system container (Ubuntu) on the user's machine. You have root here
+through passwordless sudo, and none on the host: the container is the boundary. T3 runs here as the user service
+`t3code.service`, and the user reaches it from their other devices over the tailnet.
+
+## Maintaining it
+
+Install what you need with apt, mise, nix or Docker. A nightly unit updates Ubuntu, the mise tools and T3 at about
+04:00 (`systemctl list-timers t3-sandbox-update.timer`, `journalctl -u t3-sandbox-update`).
+`sudo systemctl start t3-sandbox-update` runs it now; if T3 gets a new version it restarts, which interrupts your
+turn, and T3 resumes the thread.
+
+Provisioning (`t3-sandbox up`) rewrites `/etc/claude-code`, `/etc/codex/config.toml` and
+`/etc/opencode/opencode.json`, which carry the sandbox note, and links this skill into each agent's skills folder.
+Put your own agent settings in your user config.
+
+## What needs the user
+
+These run on the host, as `t3-sandbox <command>`, so ask the user to run them:
+
+- `snapshot` before a risky change. A daily snapshot is taken at 03:00 and kept for two weeks.
+- `restore`, which lists snapshots or rolls the whole sandbox back to one.
+- `doctor`, which checks the sandbox, T3 and the sign-ins, and `up`, which re-provisions it.
+- `limits`, which shows or changes the memory limit (16 GiB by default), the CPU count and the CPU priority.
+
+Agent sign-ins are the user's too. They sign in from T3: Antigravity in its provider settings, and Claude, Codex
+and OpenCode Go in a T3 terminal (`claude auth login`, `codex login --device-auth`,
+`opencode auth login 'OpenCode Go'`).
+
+## Network
+
+The sandbox's bridge rejects connections to private addresses: the host, the LAN and other sandboxes. Its
+Tailscale device is tagged so that tailnet policy denies it the user's devices. Connections there fail by design,
+so don't debug them. The internet works.
+
+## VMs
+
+Only if the user turned them on (`T3_SANDBOX_VMS=1`) is there a `/dev/kvm`, for QEMU with KVM or Incus VMs. Incus
+here needs its bridge made with `incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false` and, on a
+host with AppArmor, `incus profile set default raw.apparmor=signal,`.
+
+## Desktop
+
+For a task that needs a real GUI app, `t3-sandbox-desktop` starts an XFCE desktop on X display `:1` (the first run
+installs it, about a minute) and prints the address the user opens to watch and take over;
+`t3-sandbox-desktop stop` ends it. For web pages, T3's browser is simpler. With `export DISPLAY=:1`:
+`scrot -o /tmp/screen.png`, then look at the PNG (1280x800) with your image-reading tool;
+`xdotool mousemove X Y click 1`, `xdotool type 'text'`, `xdotool key ctrl+s`. Start apps detached
+(`setsid -f xfce4-terminal >/dev/null 2>&1`) and install others with apt. Wait a second after starting it or after
+input before a screenshot, so the screen has redrawn. The user may be on the same desktop: say when you start
+driving it, and stop it only if you started it.
+
+## Durable fixes go upstream
+
+The sandbox is built by https://github.com/abdulrahman-aj/t3-sandbox: provisioning in `sandbox/`, host commands in
+`host/`, and this skill in `sandbox/skills/`. Fix problems in the sandbox itself there, as a pull request, so a
+rebuilt sandbox keeps the fix.

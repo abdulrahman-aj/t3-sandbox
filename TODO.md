@@ -41,7 +41,9 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   on one side to the other. Deferred until the Windows sandbox passes its gates in [docs/windows.md](docs/windows.md).
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
-  including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.
+  including the fleet and delegation rules. The sandbox note and the `t3-sandbox` skill override those that send
+  work elsewhere, but the fleet skills still load. A `hosts/<sandbox name>/` overlay in agent-config could leave
+  them out.
 - [ ] **Hermes.** Dropped from this project's scope; see the archived agent-vm repo for the earlier attempt.
 - [ ] **Multiple subscriptions.** CLIProxyAPI could pool several provider subscriptions; carried over from
   agent-vm.

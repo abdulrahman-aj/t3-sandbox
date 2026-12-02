@@ -70,9 +70,9 @@ lfs() (
 check git-lfs-system lfs
 check git-lfs-reinstall sudo git lfs install --system
 
-# Each agent harness gets the sandbox note (sandbox/AGENTS.md) on top of its
-# user's instructions. Codex and OpenCode show what they loaded without a
-# login; Claude and agy can't, so their files must be the note.
+# Claude, Codex and OpenCode get the sandbox note (sandbox/AGENTS.md) on top
+# of their user's instructions. Codex and OpenCode show what they loaded without a
+# login; Claude can't, so its file must be the note.
 note=/etc/t3-sandbox/AGENTS.md
 # Not grep -q: pipefail would report the SIGPIPE it leaves codex.
 codex_note() { codex debug prompt-input | grep -F "$(head -n1 "$note")" >/dev/null; }
@@ -80,28 +80,39 @@ check note-codex codex_note
 opencode_note() { opencode debug config | jq -e --arg n "$note" '[.. | strings] | index($n)'; }
 check note-opencode opencode_note
 check note-claude cmp /etc/claude-code/CLAUDE.md "$note"
-check note-agy cmp ~/.gemini/GEMINI.md "$note"
-# A GEMINI.md the user already has stays as it is, whether a link or a file
-# and whether readable or not, and provisioning goes on. $1 names the home,
-# $2 is the mode of the user's file and $3 is "link" for a link to it.
-agy_leaves_own() {
-  local h=$tmp/agy-$1 own before
-  mkdir -p "$h/.gemini" "$h/config" || return
-  if [[ $3 == link ]]; then
-    own=$h/config/GEMINI.md
-    ln -s ../config/GEMINI.md "$h/.gemini/GEMINI.md" || return
-  else
-    own=$h/.gemini/GEMINI.md
-  fi
-  echo 'my own rule' >"$own" && chmod "$2" "$own" || return
-  # Inode, size and modification time: any write or replacement changes one.
-  before=$(stat -c '%i %s %y' "$own") || return
-  HOME=$h bash /usr/local/share/t3-sandbox/agy-note.sh || return
-  [[ $(stat -c '%i %s %y' "$own") == "$before" ]] &&
-    { [[ $3 != link ]] || [[ $(readlink "$h/.gemini/GEMINI.md") == ../config/GEMINI.md ]]; }
+# The t3-sandbox skill is in every harness's skills folder (link-skills.sh),
+# and its description, which agy reads the rules from, fits the 1,024
+# characters skill specs allow.
+skills=/usr/local/share/t3-sandbox/skills
+skill_linked() {
+  local d
+  for d in ~/.claude/skills ~/.agents/skills ~/.config/opencode/skills ~/.gemini/config/skills; do
+    [[ -f $d/t3-sandbox/SKILL.md ]] || { echo "no skill in $d"; return 1; }
+  done
 }
-check note-agy-own-link agy_leaves_own link 0644 link
-check note-agy-own-unreadable agy_leaves_own unreadable 0000 file
+check skill-linked skill_linked
+skill_description() {
+  local desc
+  desc=$(sed -n 's/^description: //p' "$skills/t3-sandbox/SKILL.md")
+  [[ -n $desc ]] && ((${#desc} <= 1024))
+}
+check skill-description skill_description
+# In a home with the user's own skills: their t3-sandbox folder stays as it
+# is, a stale link into our tree goes, a link elsewhere stays, and the other
+# folders get the skill.
+skills_respect_user() {
+  local h=$tmp/skills-home own before
+  own=$h/.agents/skills/t3-sandbox/SKILL.md
+  mkdir -p "${own%/*}" "$h/.claude/skills" "$h/elsewhere/mine" && echo 'my own' >"$own" || return
+  ln -s "$skills/gone" "$h/.claude/skills/gone" && ln -s "$h/elsewhere/mine" "$h/.claude/skills/mine" || return
+  before=$(stat -c '%i %s %y' "$own") || return
+  HOME=$h bash /usr/local/share/t3-sandbox/link-skills.sh || return
+  [[ $(stat -c '%i %s %y' "$own") == "$before" && ! -L ${own%/*} ]] &&
+    [[ ! -e $h/.claude/skills/gone && ! -L $h/.claude/skills/gone ]] &&
+    [[ $(readlink "$h/.claude/skills/mine") == "$h/elsewhere/mine" ]] &&
+    [[ -f $h/.claude/skills/t3-sandbox/SKILL.md && -f $h/.gemini/config/skills/t3-sandbox/SKILL.md ]]
+}
+check skills-respect-user skills_respect_user
 
 cd ~ && rm -rf "$tmp"
 if ((${#failed[@]})); then

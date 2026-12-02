@@ -66,5 +66,5 @@ if jq -e '.service.installed == false' <<<"$status" >/dev/null; then
   t3 service install
 fi
 
-# The sandbox note (see provision.sh) for agy.
-bash "$dir/agy-note.sh"
+# The sandbox's skills, in every harness (link-skills.sh says why).
+bash "$dir/link-skills.sh"

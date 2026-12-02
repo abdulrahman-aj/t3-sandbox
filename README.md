@@ -262,12 +262,13 @@ declare once it accepts the flake's config, and mise trusts project configs unde
 (`t3-sandbox shell`, `incus exec`, T3 and its agents) gets the same PATH, defined in `sandbox/path.sh`; `sudo`
 keeps Ubuntu's own.
 
-Agents are told where they are: [sandbox/AGENTS.md](sandbox/AGENTS.md) reaches Claude, Codex, OpenCode and agy
-through hooks that add to your agent-config's instructions instead of replacing them. It says to work locally,
-what the sandbox has, which actions need you on the host, and to send fixes to the sandbox as pull requests to
-this repo. agy reads both `~/.gemini/AGENTS.md` and `~/.gemini/GEMINI.md`. Put your instructions in `AGENTS.md`, and
-`up` links the note as `GEMINI.md`. If you already have a `GEMINI.md`, `up` leaves it alone and prints the command
-that adds the note to it.
+Agents are told where they are. [sandbox/AGENTS.md](sandbox/AGENTS.md) is a short note with the core rules: work
+here and never on other machines, the host and your devices are blocked, and which commands need you. It reaches
+Claude, Codex and OpenCode through their system config, which adds to your agent-config's instructions instead of
+replacing them. The `t3-sandbox` skill ([sandbox/skills/t3-sandbox](sandbox/skills/t3-sandbox/SKILL.md)) holds the
+how-tos for updates, snapshots, VMs, the desktop and sending fixes as pull requests to this repo, and `up` links it
+into each agent's skills folder. agy has no system config that T3 passes on, so it reads the rules from the skill's
+description. Nothing writes your own instruction files, and a skill of yours named `t3-sandbox` wins over this one.
 
 Memory, CPUs and CPU priority have [limits](#limits) you can change. Deferred decisions are in
 [TODO.md](TODO.md).

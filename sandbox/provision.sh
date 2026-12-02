@@ -97,10 +97,12 @@ install -m 0644 "$dir/t3-sandbox-desktop.service" /etc/systemd/user/
 chmod 0755 "$dir/desktop.sh" "$dir/desktop-session.sh"
 ln -sfn "$dir/desktop.sh" /usr/local/bin/t3-sandbox-desktop
 
-# Tells every agent harness where it is (sandbox/AGENTS.md), through hooks
-# that add to the user's own instructions (agent-config) instead of replacing
-# them: system config for Claude, Codex and OpenCode here, and agy's
-# GEMINI.md in agy-note.sh. Every harness, not only T3_SANDBOX_AGENTS:
+# Tells every agent harness where it is (sandbox/AGENTS.md), through system
+# config that adds to the user's own instructions (agent-config) instead of
+# replacing them; link-skills.sh explains why agy gets the rules from a skill
+# instead. Keep the note to the core rules and a pointer to the t3-sandbox
+# skill: it's in every prompt, and the how-tos belong in the skill
+# (sandbox/skills/t3-sandbox). Every harness, not only T3_SANDBOX_AGENTS:
 # each file is read only by its own agent, so the others cost nothing, and an
 # agent added later (by `up` or by an agent with mise) finds its note there.
 install -D -m 0644 "$dir/AGENTS.md" /etc/t3-sandbox/AGENTS.md

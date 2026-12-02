@@ -84,8 +84,8 @@ if [[ -n $agent_config ]]; then
     { echo "/home/agent/agent-config in $name is a clone of $cloned, not $agent_config; delete it to switch" >&2; exit 1; }
   as_agent 'make -C ~/agent-config install'
 fi
-# After agent-config, which may deploy a GEMINI.md of its own.
-as_agent 'bash /usr/local/share/t3-sandbox/agy-note.sh'
+# Again after agent-config, whose install may have replaced the skills folders.
+as_agent 'bash /usr/local/share/t3-sandbox/link-skills.sh'
 
 # T3's background service (provision-user.sh installs it) stays on loopback,
 # published to the tailnet over HTTPS: T3 refuses to link over plain http, and
