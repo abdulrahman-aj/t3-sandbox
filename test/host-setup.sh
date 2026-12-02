@@ -2,7 +2,7 @@
 # Test host setup on another distro: in a throwaway VM, install the package
 # from `make packages` (on NixOS, nix/module.nix), run its host/setup.sh and
 # host/create.sh, then check the sandbox they made. Covers what `t3-sandbox up`
-# does before its Tailscale and sign-in steps, which need a person.
+# does except host/connect.sh, whose Tailscale and GitHub logins need a person.
 # Needs this host's Incus, about 8 GiB of free RAM and 35 GiB of disk.
 # Usage: test/host-setup.sh IMAGE [btrfs|btrfs-legacy], such as
 # images:debian/13. For Fedora, use images:fedora/45/cloud: the plain image
@@ -134,6 +134,16 @@ t3_on_loopback_only() {
   done
 }
 t3_on_loopback_only
+# The end of `up`, after connect.sh: with no terminal and nothing on stdin, it
+# finishes with no agent signed in, and T3 prints a pairing link. (`up` pairs
+# with --tailscale, which needs the Tailscale login.) doctor's sign-in report
+# has a line per agent and doesn't fail.
+all_agents=claude,codex,agy,opencode
+in_vm timeout 120 bash "$share/host/sign-ins.sh" test-sandbox "$all_agents" up </dev/null
+[[ $(in_vm timeout 120 bash "$share/host/sign-ins.sh" test-sandbox "$all_agents" doctor </dev/null | wc -l) == 4 ]]
+# Not grep -q: it would exit before the output ends, and pipefail reports the
+# SIGPIPE.
+in_vm incus exec test-sandbox -- su - agent -c 't3 pair --ttl 1m' </dev/null | grep -E 'https?://[^ ]*#token=' >/dev/null
 # T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.
@@ -205,7 +215,11 @@ in_vm incus profile set t3-sandbox limits.memory=16GiB
 in_vm incus config unset test-sandbox limits.memory
 in_vm sh -c 'incus create images:ubuntu/26.04 legacy --profile default --profile t3-sandbox </dev/null'
 limits cpus=2
-in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+# Also T3_SANDBOX_AGENTS: this run picks two agents, so the other two go.
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04 '' '' '' claude,opencode
+in_vm incus exec test-sandbox -- su - agent -c \
+  'command -v claude && command -v opencode && ! command -v codex && ! command -v agy' >/dev/null
+[[ $(in_vm bash "$share/host/sign-ins.sh" test-sandbox claude,opencode doctor </dev/null | wc -l) == 2 ]]
 [[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
 [[ $(cg memory.max) == 17179869184 ]]
 cpus_are 2

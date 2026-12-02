@@ -25,6 +25,17 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
 - [ ] **Windows hosts.** A sandbox for when a dual-boot PC runs Windows: WSL2 with a Debian distro running the
   Linux package, set up by one PowerShell command. Design and spike plan in [docs/windows.md](docs/windows.md);
   it ships only if a real Windows 11 machine passes the KVM and start-at-boot gates.
+- [ ] **Fresh-setup walkthrough.** CI can't run `t3-sandbox up` end to end, because its Tailscale and GitHub
+  logins need a person. Before the next release, the maintainer sets up a sandbox on a fresh machine, from installing the
+  package to signing in every agent in T3. It passes only when they're satisfied with how smooth that was; each
+  rough spot becomes a fix or an entry here.
+- [ ] **Windows installer findings.** Found while setting up a sandbox on Windows 11 by hand.
+  [docs/windows.md](docs/windows.md) should take them in before the installer is built:
+  - Turn on Virtual Machine Platform with DISM, and install WSL from its MSI on GitHub, instead of `wsl --install`.
+  - Start the w32time service and resync the clock, since a skewed clock breaks TLS. `t3-sandbox doctor` should
+    check for clock skew.
+  - Incus VMs in the sandbox need the `ovmf`, `qemu-utils` and `qemu-system-modules-spice` packages.
+  - tailscaled in the sandbox needs a restart after Windows sleeps.
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
   including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.

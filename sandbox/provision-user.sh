@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Agent tooling inside the sandbox. Runs as the agent user; idempotent.
+# Usage: provision-user.sh [AGENTS], separated by commas or spaces (default:
+# all of them, as T3_SANDBOX_AGENTS in bin/t3-sandbox).
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
+all=(claude codex agy opencode)
+IFS=', ' read -ra agents <<<"${1:-${all[*]}}"
 
 if [[ ! -x ~/.local/bin/mise ]]; then
   curl -fsSL https://mise.run | sh
@@ -24,10 +28,19 @@ done
 # shellcheck disable=SC1091 # linted on its own
 . "$dir/path.sh"
 
-# The same harnesses as the dotfiles setup, plus uv for Python projects and
-# yq for YAML. mise's yq is mikefarah's jq-like one, not Ubuntu's Python
-# wrapper of the same name. Agents can add more with `mise use -g`.
-mise use -g node@lts claude codex agy opencode uv yq
+# The chosen agent CLIs, plus uv for Python projects and yq for YAML.
+# mise's yq is mikefarah's jq-like one, not Ubuntu's Python wrapper of the
+# same name. Agents can add more with `mise use -g`.
+mise use -g node@lts "${agents[@]}" uv yq
+# An agent dropped from the list is removed too, so the sandbox has the ones
+# you chose whether it's new or not. Only those in the config: unuse warns
+# about the others.
+configured=$(mise ls --global --json | jq -r 'keys[]')
+for agent in "${all[@]}"; do
+  if [[ " ${agents[*]} " != *" $agent "* ]] && grep -qx "$agent" <<<"$configured"; then
+    mise unuse -g "$agent"
+  fi
+done
 
 # Trusts project configs (mise.toml) under the agent's home, so a cloned
 # repo's tools and env load without mise asking first. See TODO.md.

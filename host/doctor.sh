@@ -3,7 +3,8 @@
 # Prints every check with a fix for each failure; exits 1 if any failed.
 set -uo pipefail # no -e: a failed check must not hide the ones after it
 
-name=${1:?usage: doctor.sh NAME}
+name=${1:?usage: doctor.sh NAME AGENTS}
+agents=${2:?usage: doctor.sh NAME AGENTS}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 # Fixes repeat a non-default name, so following them acts on this sandbox.
 fix=${T3_SANDBOX_NAME:+T3_SANDBOX_NAME=$(printf %q "$T3_SANDBOX_NAME") }
@@ -66,13 +67,8 @@ if [[ ${T3_SANDBOX_STAY_AWAKE:-} != 0 ]]; then
   check "The host doesn't sleep when idle" "${fix}t3-sandbox up, then systemctl status t3-sandbox-stay-awake" inhibited
 fi
 check "GitHub is signed in" "${fix}t3-sandbox up" as_agent 'gh auth status'
-check "Claude is signed in" "${fix}t3-sandbox up" as_agent 'claude auth status'
-check "Codex is signed in" "${fix}t3-sandbox up" as_agent 'codex login status'
-check "OpenCode Go is signed in" "${fix}t3-sandbox up" as_agent 'opencode auth list | grep -q "OpenCode Go"'
-# agy's login lives in a profile private to T3, so only T3 knows; this reads the
-# provider status T3 last cached. Internal file: if T3 moves it, this fails.
-check "Antigravity is signed in (T3's last check)" "T3: $name Settings -> Providers -> Antigravity" \
-  as_agent 'jq -e ".auth.status == \"authenticated\"" ~/.t3/caches/antigravity.json'
+# The agents' sign-ins, for information: they never fail doctor.
+bash "$(dirname "$0")/sign-ins.sh" "$name" "$agents" doctor
 
 echo
 bash "$(dirname "$0")/limits.sh" "$name" "${T3_SANDBOX_MEMORY:-}" "${T3_SANDBOX_CPUS:-}" "${T3_SANDBOX_CPU_PRIORITY:-}" cli ||
