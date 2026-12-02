@@ -10,7 +10,7 @@ $wsl = "$env:ProgramFiles\WSL\wsl.exe"
 $env:WSL_UTF8 = '1'
 
 function Invoke-Checked {
-  $exe, $rest = $args
+  $exe = $args[0]; $rest = @($args | Select-Object -Skip 1)
   $ErrorActionPreference = 'Continue'
   & $exe @rest
   if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }

@@ -43,8 +43,11 @@ function Write-Step([string]$text) { Write-Host "==> $text" -ForegroundColor Cya
 # stderr would end the script when output is redirected, as in CI, so these
 # relax it while the command runs. Plain functions, so `-d` and the like pass
 # through in $args instead of binding as parameters.
+# The rest of $args goes through @(...) because `$exe, $rest = $args` makes
+# $rest a string when one argument is left, and splatting a string passes it
+# one character per argument.
 function Invoke-Native {
-  $exe, $rest = $args
+  $exe = $args[0]; $rest = @($args | Select-Object -Skip 1)
   $ErrorActionPreference = 'Continue'
   & $exe @rest
   if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
@@ -52,7 +55,7 @@ function Invoke-Native {
 
 # The same, with TEXT on the command's stdin.
 function Send-Native {
-  $text, $exe, $rest = $args
+  $text = $args[0]; $exe = $args[1]; $rest = @($args | Select-Object -Skip 2)
   $ErrorActionPreference = 'Continue'
   $text | & $exe @rest
   if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
@@ -60,7 +63,7 @@ function Send-Native {
 
 # Its output, or nothing if it fails.
 function Get-NativeOutput {
-  $exe, $rest = $args
+  $exe = $args[0]; $rest = @($args | Select-Object -Skip 1)
   $ErrorActionPreference = 'Continue'
   $out = & $exe @rest 2>$null
   if ($LASTEXITCODE -eq 0) { ($out -join "`n").Trim() }
@@ -97,8 +100,8 @@ function Get-RunningDistro {
 }
 
 # A command in the distro, as `wsl.exe --exec`, with no shell in between.
-function Invoke-Distro { $user, $rest = $args; Invoke-Native $wsl -d $distro -u $user --exec @rest }
-function Get-DistroOutput { $user, $rest = $args; Get-NativeOutput $wsl -d $distro -u $user --exec @rest }
+function Invoke-Distro { $user = $args[0]; $rest = @($args | Select-Object -Skip 1); Invoke-Native $wsl -d $distro -u $user --exec @rest }
+function Get-DistroOutput { $user = $args[0]; $rest = @($args | Select-Object -Skip 1); Get-NativeOutput $wsl -d $distro -u $user --exec @rest }
 
 function Merge-WslConfig([hashtable]$want) {
   $path = Join-Path $env:USERPROFILE '.wslconfig'
