@@ -118,11 +118,14 @@ in_vm bash /root/t3-sandbox/test/sandbox.sh test-sandbox
 # T3 runs without any Tailscale login, on loopback only, so Tailscale Serve is
 # its one way out. Retries while it starts.
 t3_on_loopback_only() {
-  local ip
+  local ip ips
   in_vm incus exec test-sandbox -- curl -fsS -o /dev/null --retry 90 --retry-delay 2 --retry-all-errors \
     --retry-max-time 180 http://127.0.0.1:3773/ ||
     { in_vm incus exec test-sandbox -- su - agent -c 't3 service status; find ~/.t3 -name boot-service.log -exec tail -n 40 {} +'; return 1; }
-  for ip in $(in_vm incus exec test-sandbox -- hostname -I); do
+  # Standalone, so a failed or empty listing fails instead of checking nothing.
+  ips=$(in_vm incus exec test-sandbox -- hostname -I)
+  [[ $ips == *[0-9a-f]* ]] || { echo "the sandbox has no address but loopback" >&2; return 1; }
+  for ip in $ips; do
     [[ $ip != *:* ]] || ip="[$ip]"
     if in_vm incus exec test-sandbox -- curl -s -o /dev/null --max-time 5 "http://$ip:3773/"; then
       echo "T3 answers on $ip" >&2
