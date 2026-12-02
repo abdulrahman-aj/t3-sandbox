@@ -21,7 +21,7 @@
 # Which links are ours: a same-name entry of the user's (a folder, or a link
 # anywhere else) wins and is left alone. Only links into this tree are
 # replaced, or pruned when this tree no longer has that skill. A skills
-# folder that is itself a link is skipped, for the same reason.
+# folder reached through a link is skipped, for the same reason.
 #
 # A new harness: add its user skills folder to the list below, and, if it has
 # a system instruction file, have provision.sh put the note there too.
@@ -35,11 +35,13 @@ dirs=(
   ~/.gemini/config/skills # agy
 )
 
+home=$(realpath "$HOME")
 for dir in "${dirs[@]}"; do
-  # A folder that's itself a link (stow folds them) is the user's tree, which
-  # a link of ours would land in.
-  if [[ -L $dir ]]; then
-    echo "Didn't link the sandbox's skills into $dir, a link to $(readlink "$dir")" >&2
+  # A folder reached through a link, itself or a parent such as ~/.gemini
+  # (stow folds folders, dotfiles link them), is in the user's tree, which a
+  # link of ours would land in.
+  if [[ $(realpath -m "$dir") != "$home/${dir#"$HOME"/}" ]]; then
+    echo "Didn't link the sandbox's skills into $dir, which is a link to $(realpath -m "$dir")" >&2
     continue
   fi
   mkdir -p "$dir"
