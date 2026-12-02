@@ -23,6 +23,17 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
 - [ ] **Windows hosts.** A sandbox for when a dual-boot PC runs Windows: WSL2 with a Debian distro running the
   Linux package, set up by one PowerShell command. Design and spike plan in [docs/windows.md](docs/windows.md);
   it ships only if a real Windows 11 machine passes the KVM and start-at-boot gates.
+- [ ] **Fresh-setup walkthrough.** CI can't run `t3-sandbox up` end to end, because its Tailscale and GitHub
+  logins need a person. So the maintainer sets up a sandbox on a fresh machine, from installing the package to
+  signing in every agent in T3: once on Linux, now that agents sign in from T3, and once on Windows when its
+  installer exists. Each run passes only when they're satisfied with how smooth it was; each rough spot becomes a fix
+  or an entry here.
+- [ ] **Windows installer findings.** Found while setting up a sandbox on Windows 11 by hand.
+  [docs/windows.md](docs/windows.md) should take them in before the installer is built:
+  - Turn on Virtual Machine Platform with DISM, and install WSL from its MSI on GitHub, instead of `wsl --install`.
+  - Start the w32time service and resync the clock, since a skewed clock breaks TLS. `t3-sandbox doctor` should
+    check for clock skew.
+  - tailscaled in the sandbox needs a restart after Windows sleeps.
 - [ ] **One sandbox for both boots.** On a dual-boot PC, the same sandbox could start under Linux and under
   Windows, with the same files, T3 history, Tailscale identity and URL. Running agent turns would still stop at each
   reboot: resuming memory across hypervisors needs the same QEMU build and CPU features on both sides. Design: the

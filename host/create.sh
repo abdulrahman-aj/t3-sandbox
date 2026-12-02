@@ -6,10 +6,11 @@ set -euo pipefail
 # config from a non-terminal stdin, so an agent's open pipe would stall them.
 exec </dev/null
 
-name=${1:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY]}
-image=${2:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY]}
+name=${1:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY [AGENTS]]}
+image=${2:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY [AGENTS]]}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 settings=("${3-}" "${4-}" "${5-}")
+agents=${6-}
 
 # The sandbox gets a bridge of its own, so the ACL that keeps it off the host
 # and LAN applies to nothing else. On the bridge, not the sandbox's NIC: a
@@ -94,4 +95,4 @@ incus config set "$name" environment.BASH_ENV "$dest/path.sh"
 tz=$(readlink /etc/localtime | sed -n 's|.*/zoneinfo/||p' || true)
 incus exec "$name" -- ln -sf "/usr/share/zoneinfo/${tz:-Etc/UTC}" /etc/localtime
 incus exec "$name" -- bash "$dest/provision.sh"
-incus exec "$name" -- su - agent -c "bash $dest/provision-user.sh"
+incus exec "$name" -- su - agent -c "bash $dest/provision-user.sh $(printf %q "$agents")"

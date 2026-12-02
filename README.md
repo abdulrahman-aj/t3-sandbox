@@ -69,17 +69,23 @@ Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for 
 1. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
    run `t3-sandbox up` again, since Incus can't start until then.
 2. A Tailscale login link for the sandbox's own device.
-3. Claude and Codex sign-ins. Each machine gets its own login, because subscription refresh tokens rotate and a
-   shared copy would sign one machine out. The OpenCode Go key is copied from this host if it has one.
-4. Linking: it ends by printing the sandbox's HTTPS address and a one-time pairing code. Paste both into T3 on your
-   laptop.
-5. Antigravity: in T3, open the sandbox's Settings → Providers → Antigravity → Sign in. T3 gives `agy` a private
-   profile, so a terminal sign-in doesn't count.
+
+It ends by printing a pairing link. Paste it into T3 on your laptop to link the sandbox. Then sign the agents in
+from T3, as the lines above the link remind you:
+
+- Antigravity: open the sandbox's Settings → Providers in T3 and click Sign in.
+- Claude, Codex and OpenCode Go: open a thread on the sandbox in T3 and press Ctrl+J for a terminal, which runs in
+  the sandbox. There, run `claude auth login`, `codex login --device-auth` and
+  `opencode auth login 'OpenCode Go'`. T3's settings offer Codex only through "Continue with ChatGPT", which swaps
+  the sandbox's Codex for one T3 downloads and manages.
+
+Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
+would sign one machine out. The OpenCode Go key is a fixed API key, so `up` copies this host's into the sandbox if
+this host has one.
 
 Every step is idempotent: re-running `t3-sandbox up` needs no sudo once Incus is set up, re-provisions the sandbox,
-refreshes its GitHub token, puts T3's remote access back to the settings above, and asks only for sign-ins that are
-missing. That fixes most of what `t3-sandbox doctor` flags. After the first run, log out and back in so your shell
-picks up the `incus-admin` group.
+refreshes its GitHub token, and puts T3's remote access back to the settings above. That fixes most of what
+`t3-sandbox doctor` flags. After the first run, log out and back in so your shell picks up the `incus-admin` group.
 
 ### Settings
 
@@ -103,6 +109,7 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_CPUS` | `all` | How many of the host's CPUs the sandbox may use |
 | `T3_SANDBOX_CPU_PRIORITY` | `low` | `low` lets the host's own programs take the CPU first; `normal` shares it evenly |
 | `T3_SANDBOX_STAY_AWAKE` | `1` | `0` lets the host sleep when idle while the sandbox runs (see [Staying awake](#staying-awake)) |
+| `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out |
 
 The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
 `/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on
@@ -127,8 +134,8 @@ stopped.
 | Command | Does |
 | --- | --- |
 | `t3-sandbox shell` | Shell as the `agent` user |
-| `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox updated in the last two days and every agent is signed in, with a fix for each failure |
-| `t3-sandbox pair` | Print a fresh pairing code |
+| `t3-sandbox doctor` | Check that the sandbox and T3 work and the sandbox updated in the last two days, with a fix for each failure. It also says which agents are signed in, as T3 last saw (OpenCode Go: whether its key is there), which never counts as a failure |
+| `t3-sandbox pair` | Print a fresh pairing link |
 | `t3-sandbox desktop` | Start the sandbox's desktop and print its address (see [Desktop](#desktop)) |
 | `t3-sandbox desktop stop` | Stop the desktop |
 | `t3-sandbox update` | Update now instead of waiting for tonight, then run `doctor`. Take a snapshot first for a fresh rollback point |
@@ -220,7 +227,7 @@ these.
 
 Ubuntu 26.04 rather than NixOS, because agents with root expect `apt install` and prebuilt binaries to work. Nix is
 installed too, so project flakes work. Also: Docker with Compose, `gh`, Tailscale, mise with node, uv, yq and the
-agent CLIs (claude, codex, agy, opencode), and the command-line tools agents reach for, such as `file`, gawk,
+agent CLIs in `T3_SANDBOX_AGENTS`, and the command-line tools agents reach for, such as `file`, gawk,
 sqlite3, strace, poppler-utils and Git LFS (the list is in `sandbox/provision.sh`). T3's headless browser covers
 browser tasks, and the desktop covers other GUI apps.
 

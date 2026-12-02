@@ -2,7 +2,7 @@
 # Test host setup on another distro: in a throwaway VM, install the package
 # from `make packages` (on NixOS, nix/module.nix), run its host/setup.sh and
 # host/create.sh, then check the sandbox they made. Covers what `t3-sandbox up`
-# does before its Tailscale and sign-in steps, which need a person.
+# does except host/connect.sh, whose Tailscale and GitHub logins need a person.
 # Needs this host's Incus, about 8 GiB of free RAM and 35 GiB of disk.
 # Usage: test/host-setup.sh IMAGE [btrfs|btrfs-legacy], such as
 # images:debian/13. For Fedora, use images:fedora/45/cloud: the plain image
@@ -134,6 +134,42 @@ t3_on_loopback_only() {
   done
 }
 t3_on_loopback_only
+# The end of `up`, after connect.sh: with no terminal and nothing on stdin, it
+# finishes with no agent signed in. Through sudo with your PATH, as on the
+# first `up`, so it finds an opencode outside sudo's secure_path (a fake one
+# here) and copies its OpenCode Go key into the sandbox.
+all_agents=claude,codex,agy,opencode
+in_vm install -D -m 0755 /root/t3-sandbox/test/fake-opencode.sh /opt/fake-opencode/opencode
+# shellcheck disable=SC2016 # expanded in the VM
+in_vm sh -c 'timeout 120 sudo bash "$1" test-sandbox "$2" up "/opt/fake-opencode:$PATH"' sh \
+  "$share/host/sign-ins.sh" "$all_agents" </dev/null
+in_vm incus exec test-sandbox -- su - agent -c 'opencode auth list | grep -q "OpenCode Go"'
+# doctor's sign-in report has a line per agent and doesn't fail.
+[[ $(in_vm timeout 120 bash "$share/host/sign-ins.sh" test-sandbox "$all_agents" doctor </dev/null | wc -l) == 4 ]]
+# Without the key, OpenCode Go isn't reported signed in, even though T3's
+# cached status says so whenever opencode lists its free models.
+in_vm incus exec test-sandbox -- su - agent -c \
+  "opencode auth logout 'OpenCode Go' cred_0testsandboxfakekey0000000 </dev/null >/dev/null &&
+   mkdir -p ~/.t3/caches && echo '{\"auth\":{\"status\":\"authenticated\"}}' >~/.t3/caches/opencode.json"
+report=$(in_vm bash "$share/host/sign-ins.sh" test-sandbox opencode doctor </dev/null)
+[[ -n $report && $report != ok* ]] || { echo "doctor reported OpenCode Go as: $report" >&2; exit 1; }
+# `up` and `pair` print one pairing link and nothing else, at the sandbox's
+# tailnet address, which a fake tailscale stands in for.
+in_vm incus file push /root/t3-sandbox/test/fake-tailscale.sh test-sandbox/tmp/fake-tailscale.sh
+in_vm incus exec test-sandbox -- install -o agent -g agent -m 0755 /tmp/fake-tailscale.sh /home/agent/.local/bin/tailscale
+# Also on a sandbox that an older version set up, without pair.sh in it.
+in_vm incus exec test-sandbox -- rm /usr/local/share/t3-sandbox/pair.sh
+link=$(in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox pair </dev/null)
+in_vm incus exec test-sandbox -- rm /home/agent/.local/bin/tailscale
+[[ $link =~ ^https://test-sandbox\.example\.ts\.net/pair#token=[^[:space:]]+$ ]] ||
+  { echo "expected one pairing link, got: $link" >&2; exit 1; }
+# A bad agent name on any line of T3_SANDBOX_AGENTS stops `up` before it
+# changes anything.
+if out=$(in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_AGENTS=$'claude\nnope' timeout 60 t3-sandbox up 2>&1 </dev/null); then
+  echo "up accepted T3_SANDBOX_AGENTS with a bad name on its second line" >&2
+  exit 1
+fi
+[[ $out == *T3_SANDBOX_AGENTS* ]] || { echo "up failed for another reason: $out" >&2; exit 1; }
 # T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.
@@ -269,7 +305,13 @@ in_vm incus profile set t3-sandbox limits.memory=16GiB
 in_vm incus config unset test-sandbox limits.memory
 in_vm sh -c 'incus create images:ubuntu/26.04 legacy --profile default --profile t3-sandbox </dev/null'
 limits cpus=2
-in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+# Also T3_SANDBOX_AGENTS: this run picks two agents, so the other two stop
+# running. Run, not looked up: mise keeps a version that a process (here T3's
+# provider check) still uses, and its shim, until nothing does.
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04 '' '' '' claude,opencode
+in_vm incus exec test-sandbox -- su - agent -c \
+  'claude --version && opencode --version && ! codex --version && ! agy --version' >/dev/null 2>&1
+[[ $(in_vm bash "$share/host/sign-ins.sh" test-sandbox claude,opencode doctor </dev/null | wc -l) == 2 ]]
 [[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
 [[ $(cg memory.max) == 17179869184 ]]
 cpus_are 2

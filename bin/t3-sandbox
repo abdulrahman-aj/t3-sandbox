@@ -25,7 +25,7 @@ if [[ -n $config && -f $config ]]; then
     line=${line%$'\r'}
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
     key=${line%%=*} value=${line#*=}
-    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS|MEMORY|CPUS|CPU_PRIORITY|STAY_AWAKE)$ ]]; then
+    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS|MEMORY|CPUS|CPU_PRIORITY|STAY_AWAKE|AGENTS)$ ]]; then
       echo "t3-sandbox: ignored line $n of $config: not a known NAME=value setting" >&2
       continue
     fi
@@ -43,6 +43,13 @@ image=${T3_SANDBOX_IMAGE:-images:ubuntu/26.04}
 # The sandbox's storage lives in a sparse file that grows as used, up to
 # this size, snapshots included.
 pool_size=${T3_SANDBOX_POOL_SIZE:-100GiB}
+# The agent CLIs to install, separated by commas, spaces or newlines, and
+# passed on with commas only. mise installs each by this name;
+# sandbox/provision-user.sh has the same list. read -d '' takes every line,
+# and returns 1 at the end of its input.
+agents=${T3_SANDBOX_AGENTS:-claude,codex,agy,opencode}
+read -r -d '' -a agent_list <<<"${agents//,/ }" || true
+agents=$(IFS=,; echo "${agent_list[*]}")
 
 # completions/ read commands, and descriptions from column 19, out of this.
 usage() {
@@ -52,7 +59,7 @@ Usage: t3-sandbox COMMAND [ARG]
   up              Set up the host and sandbox, or re-run to repair the sandbox
   doctor          Check the sandbox, T3, updates and sign-ins, with fixes
   shell           Open a shell in the sandbox as the agent user
-  pair            Print a one-time code to link the sandbox in T3
+  pair            Print a one-time link to pair the sandbox with T3
   desktop [stop]  Start the sandbox's desktop and print its address, or stop it
   update          Update now instead of nightly, then run doctor
   snapshot [SNAP] Snapshot the sandbox
@@ -67,7 +74,8 @@ Settings, in the environment or ~/.config/t3-sandbox/config (see the README):
 T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE, T3_SANDBOX_IMAGE,
 T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_VMS (1 lets agents run VMs),
 T3_SANDBOX_MEMORY (16GiB), T3_SANDBOX_CPUS (all), T3_SANDBOX_CPU_PRIORITY (low),
-T3_SANDBOX_STAY_AWAKE (0 lets the host sleep when idle).
+T3_SANDBOX_STAY_AWAKE (0 lets the host sleep when idle),
+T3_SANDBOX_AGENTS (default: $agents).
 
 Limits: t3-sandbox limits [reset] [memory=SIZE] [cpus=N|all] [priority=low|normal]
 USAGE
@@ -79,7 +87,9 @@ USAGE
 as_incus() {
   if [[ " $(id -nG) " == *" incus-admin "* ]]; then "$@"; else sudo -u "$USER" -g incus-admin "$@"; fi
 }
-pair=(incus exec "$name" -- su - agent -c 't3 pair --tailscale --ttl 15m')
+# Passed in, not run from the copy that `up` pushes, so it works on a sandbox
+# that an older version set up.
+pair=(incus exec "$name" -- su - agent -c "$(<"$root/sandbox/pair.sh")")
 # Arguments, not the environment, which sudo resets in as_incus.
 settings=("${T3_SANDBOX_MEMORY:-}" "${T3_SANDBOX_CPUS:-}" "${T3_SANDBOX_CPU_PRIORITY:-}")
 
@@ -89,24 +99,31 @@ case $cmd in
   up)
     # Before anything changes, so a typo doesn't cost a full provisioning pass.
     bash "$root/host/stay-awake.sh" check "${T3_SANDBOX_STAY_AWAKE:-}"
+    ((${#agent_list[@]})) || { echo "T3_SANDBOX_AGENTS: name at least one agent" >&2; exit 1; }
+    for agent in "${agent_list[@]}"; do
+      case $agent in
+        claude | codex | agy | opencode) ;;
+        *) echo "T3_SANDBOX_AGENTS: unknown agent $agent (choose from claude, codex, agy, opencode)" >&2; exit 1 ;;
+      esac
+    done
     # Host setup only until its last step (the bridge) exists, so a repair
     # needs no sudo and an interrupted setup runs again. Probed with the
     # group, which a NixOS rebuild grants before the shell has it.
     as_incus incus network show incusbr0 >/dev/null 2>&1 || sudo bash "$root/host/setup.sh" "$USER" "$pool_size"
-    as_incus bash "$root/host/create.sh" "$name" "$image" "${settings[@]}"
+    as_incus bash "$root/host/create.sh" "$name" "$image" "${settings[@]}" "$agents"
     as_incus bash "$root/host/vms.sh" "$name" "${T3_SANDBOX_VMS:-}"
     as_incus bash "$root/host/stay-awake.sh" set "$name" "${T3_SANDBOX_STAY_AWAKE:-}"
     # An argument, not the environment, which sudo resets in as_incus.
     as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
-    as_incus bash "$root/host/login.sh" "$name"
+    as_incus bash "$root/host/sign-ins.sh" "$name" "$agents" up "$PATH"
     as_incus "${pair[@]}"
     ;;
-  doctor) bash "$root/host/doctor.sh" "$name" ;;
+  doctor) bash "$root/host/doctor.sh" "$name" "$agents" ;;
   shell) exec incus exec "$name" -- su - agent ;;
   pair) "${pair[@]}" ;;
   # Inside, so agents run the same command (sandbox/desktop.sh).
   desktop) incus exec "$name" -- su - agent -c "t3-sandbox-desktop $(printf %q "${1:-start}")" ;;
-  update) bash "$root/host/update.sh" "$name" ;;
+  update) bash "$root/host/update.sh" "$name" "$agents" ;;
   # Without a terminal on stdin, incus reads snapshot config from it, so an
   # agent's open pipe would make it wait forever.
   snapshot) incus snapshot create "$name" "$@" </dev/null ;;
