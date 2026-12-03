@@ -84,6 +84,9 @@ if [[ ${T3_SANDBOX_STAY_AWAKE:-} != 0 ]]; then
   check "The host doesn't sleep when idle" "${fix}t3-sandbox up, then systemctl status t3-sandbox-stay-awake" inhibited
 fi
 check "GitHub is signed in" "${fix}t3-sandbox up" as_agent 'gh auth status'
+# Each agent is still told it's in the sandbox (agents-told.sh says why).
+# Piped in, so a sandbox set up by an older version is checked too.
+as_agent "bash -s -- $(printf %q "$agents")" <"$(dirname "$0")/../sandbox/agents-told.sh" || failed=1
 # The agents' sign-ins, for information: they never fail doctor.
 bash "$(dirname "$0")/sign-ins.sh" "$name" "$agents" doctor
 

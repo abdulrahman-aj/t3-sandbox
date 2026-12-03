@@ -153,7 +153,7 @@ stopped.
 | Command | Does |
 | --- | --- |
 | `t3-sandbox shell` | Shell as the `agent` user |
-| `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox is tagged and opens no SSH or HTTPS connection to your other tailnet devices (a smoke check), and it updated in the last two days, with a fix for each failure. It also says which agents are signed in, as T3 last saw (OpenCode Go: whether its key is there), which never counts as a failure |
+| `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox is tagged and opens no SSH or HTTPS connection to your other tailnet devices (a smoke check), that it updated in the last two days and that each agent is still told it's in the sandbox (the note and the `t3-sandbox` skill, which your agent-config can undo), with a fix for each failure. It also says which agents are signed in, as T3 last saw (OpenCode Go: whether its key is there), which never counts as a failure |
 | `t3-sandbox pair` | Print a fresh pairing link |
 | `t3-sandbox desktop` | Start the sandbox's desktop and print its address (see [Desktop](#desktop)) |
 | `t3-sandbox desktop stop` | Stop the desktop |
