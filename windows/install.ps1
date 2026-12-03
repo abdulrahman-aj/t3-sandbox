@@ -211,7 +211,6 @@ function Invoke-BootTask([int]$seconds = 90) {
   $log = Join-Path $dir 'keep-running.log'
   $offset = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
   try { Start-ScheduledTask -TaskName 't3-sandbox' } catch { Write-Warning $_; return $false }
-  Save-TaskCode
   $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $deadline) {
     try {
@@ -527,7 +526,7 @@ function Install-Sandbox {
       $ok = Invoke-BootTask
       Write-Warning 'The sandbox will start when you log in, not at boot.'
     }
-    if (-not $ok) { Write-Warning "The start-at-boot task couldn't start the distro; see $dir\keep-running.log." }
+    if ($ok) { Save-TaskCode } else { Write-Warning "The start-at-boot task couldn't start the distro; see $dir\keep-running.log." }
   }
 
   if (-not $SetupOnly) {
