@@ -83,7 +83,11 @@ check agents-told bash "$told" claude,codex,opencode,agy
 codex_untold() {
   local h=$tmp/codex-home
   mkdir -p "$h" && printf 'model = "x"\n' >"$h/config.toml" && CODEX_HOME=$h bash "$told" codex || return
-  printf "developer_instructions = 'mine'\n" >"$h/config.toml" && ! CODEX_HOME=$h bash "$told" codex
+  # Codex must still render the prompt, with the override in it, for the
+  # check's failure to count. Not grep -q: pipefail and SIGPIPE.
+  printf "developer_instructions = 'mine-override'\n" >>"$h/config.toml" &&
+    CODEX_HOME=$h codex debug prompt-input | grep -F mine-override >/dev/null &&
+    ! CODEX_HOME=$h bash "$told" codex
 }
 check codex-untold codex_untold
 agy_untold() {

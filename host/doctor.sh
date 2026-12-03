@@ -93,6 +93,7 @@ if grep -E '^(ok|FAIL) ' <<<"$out" >/dev/null; then
   echo "$out"
 else
   echo "FAIL  Couldn't check whether the agents are told they're in the sandbox (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
+  failed=1
 fi
 # The agents' sign-ins, for information: they never fail doctor.
 bash "$(dirname "$0")/sign-ins.sh" "$name" "$agents" doctor
