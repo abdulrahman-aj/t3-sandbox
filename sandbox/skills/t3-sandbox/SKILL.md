@@ -14,7 +14,7 @@ through passwordless sudo, and none on the host: the container is the boundary. 
 The `t3-sandbox` command and its `T3_SANDBOX_*` settings exist only on the host. Neither is installed or set here,
 so their absence tells you nothing. To say what the sandbox can do, check it here:
 
-- VMs: there's a `/dev/kvm` when the user turned them on.
+- VMs: there's a `/dev/kvm` when the user turned them on. For Incus VMs, see VMs below.
 - Memory: the limit is `/sys/fs/cgroup/memory.max`, in bytes. `free` can show the host's memory instead.
 - CPUs: `nproc`. `/sys/fs/cgroup/cpu.weight` is 1 at low priority, the default.
 
@@ -50,10 +50,11 @@ so don't debug them. The internet works.
 
 ## VMs
 
-When there's a `/dev/kvm`, VMs work, with QEMU and KVM or as Incus VMs. Without it, the user can turn them on with
-`T3_SANDBOX_VMS=1` on the host, then `t3-sandbox up`. Incus here needs its bridge made with
-`incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false` and, on a host with AppArmor,
-`incus profile set default raw.apparmor=signal,`.
+With a `/dev/kvm`, QEMU runs VMs with KVM. Incus VMs also need `/dev/vsock` and `/dev/vhost-vsock`, and Incus here
+finds KVM only when it starts: if `incus info` doesn't list `qemu` among its drivers, `sudo systemctl restart incus`.
+Without `/dev/kvm`, the user can turn VMs on with `T3_SANDBOX_VMS=1` on the host, then `t3-sandbox up`. Incus here
+also needs its bridge made with `incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false` and, on a
+host with AppArmor, `incus profile set default raw.apparmor=signal,`.
 
 ## Desktop
 
