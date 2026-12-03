@@ -63,6 +63,7 @@ TERMINALS = [
     ("xfce4-terminal", ["-x"]),
     ("mate-terminal", ["-x"]),
     ("tilix", ["-e"]),
+    ("ghostty", ["-e"]),
     ("alacritty", ["-e"]),
     ("kitty", []),
     ("foot", []),

@@ -50,7 +50,7 @@ function ConvertTo-Icon([string]$badge) {
   $graphics.SmoothingMode = 'AntiAlias'
   $graphics.TextRenderingHint = 'AntiAliasGridFit'
   $tile, $ink = if ($badge) { '#e6e6e6', '#1a1820' } else { '#8c8c8c', '#3a3a3a' }
-  $x = 1.5 * $s; $y = 2.5 * $s; $w = 18 * $s; $h = 16 * $s; $d = 7 * $s
+  $x = 2 * $s; $y = 3 * $s; $w = 18 * $s; $h = 16 * $s; $d = 7 * $s
   $path = New-Object Drawing.Drawing2D.GraphicsPath
   $path.AddArc($x, $y, $d, $d, 180, 90)
   $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
@@ -63,11 +63,11 @@ function ConvertTo-Icon([string]$badge) {
   $format.Alignment = 'Center'
   $format.LineAlignment = 'Center'
   $graphics.DrawString('T3', $font, (New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml($ink))),
-    [Drawing.RectangleF]::new(0.4 * $s, $y, $w, $h), $format)
+    [Drawing.RectangleF]::new($x, $y, $w, $h), $format)
   if ($badge) {
-    $r = 3.8 * $s
-    $graphics.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml($badge))), (18 * $s - $r), (18 * $s - $r), (2 * $r), (2 * $r))
-    $graphics.DrawEllipse((New-Object Drawing.Pen ([Drawing.ColorTranslator]::FromHtml('#1a1820')), (1.2 * $s)), (18 * $s - $r), (18 * $s - $r), (2 * $r), (2 * $r))
+    $r = 3.3 * $s
+    $graphics.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml($badge))), (18.6 * $s - $r), (18.6 * $s - $r), (2 * $r), (2 * $r))
+    $graphics.DrawEllipse((New-Object Drawing.Pen ([Drawing.ColorTranslator]::FromHtml('#1a1820')), (1.2 * $s)), (18.6 * $s - $r), (18.6 * $s - $r), (2 * $r), (2 * $r))
   }
   $graphics.Dispose()
   [Drawing.Icon]::FromHandle($bitmap.GetHicon())
