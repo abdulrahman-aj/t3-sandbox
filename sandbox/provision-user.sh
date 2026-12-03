@@ -72,3 +72,6 @@ status=$(t3 status --json)
 if jq -e '.service.installed == false' <<<"$status" >/dev/null; then
   t3 service install
 fi
+
+# The sandbox's skills, in every harness (link-skills.sh says why).
+bash "$dir/link-skills.sh"

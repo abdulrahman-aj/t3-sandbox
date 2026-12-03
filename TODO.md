@@ -6,8 +6,6 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   sandbox's `gh` config and kept in its snapshots. Switch to a fine-grained PAT limited to chosen repos if agents
   start handling untrusted input. Revisit mise's trust of every config under `/home/agent` then too: a cloned
   repo's `mise.toml` can then run commands (hooks, env scripts) without asking.
-- [ ] **Tailnet access.** The sandbox joins the tailnet as your own device, so tailnet policy lets it reach your other
-  devices like any of them. Tagging it (e.g. `tag:sandbox`) with inbound-only grants would stop that.
 - [ ] **Kernel boundary.** A container shares the host's kernel. That's fine against agent mistakes and weaker
   against deliberate prompt injection. `T3_SANDBOX_VMS=1` adds the host's KVM code to what the sandbox can reach.
   `--vm` gives a real boundary at the cost of memory that grows to its cap and stays there; `T3_SANDBOX_VMS` would
@@ -43,7 +41,9 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   on one side to the other. Deferred until the Windows sandbox passes its gates in [docs/windows.md](docs/windows.md).
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
-  including the fleet and delegation rules. A `hosts/<sandbox name>/` overlay in agent-config could tailor them.
+  including the fleet and delegation rules. The sandbox note and the `t3-sandbox` skill override those that send
+  work elsewhere, but the fleet skills still load. A `hosts/<sandbox name>/` overlay in agent-config could leave
+  them out.
 - [ ] **Hermes.** Dropped from this project's scope; see the archived agent-vm repo for the earlier attempt.
 - [ ] **Multiple subscriptions.** CLIProxyAPI could pool several provider subscriptions; carried over from
   agent-vm.

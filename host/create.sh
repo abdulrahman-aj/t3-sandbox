@@ -85,7 +85,10 @@ state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { p
 
 dest=/usr/local/share/t3-sandbox
 incus exec "$name" -- mkdir -p "$dest"
-incus file push "$repo"/sandbox/* "$name$dest/"
+# Recursive, for the skill folders in sandbox/skills, which go first: the
+# push adds to what's there, so a skill dropped from the repo would stay.
+incus exec "$name" -- rm -rf "$dest/skills"
+incus file push --recursive "$repo"/sandbox/* "$name$dest/"
 # `incus exec` runs no profile script, so bash reads the agent's PATH from
 # BASH_ENV (`incus exec --user`, `su agent -c`). See sandbox/path.sh.
 incus config set "$name" environment.BASH_ENV "$dest/path.sh"

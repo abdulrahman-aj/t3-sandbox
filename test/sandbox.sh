@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Checks a sandbox from its host (the test VM in host-setup.sh): the agent
-# toolbox and its config work, and every way into the sandbox gets the
-# agent's PATH. Usage: test/sandbox.sh NAME
+# toolbox and its config work, the isolation smoke check behaves, and every
+# way into the sandbox gets the agent's PATH. Usage: test/sandbox.sh NAME
 set -euo pipefail
 
 name=${1:?usage: sandbox.sh NAME}
 dir=$(dirname "$0")
-incus file push "$dir/sandbox-toolbox.sh" "$dir/sandbox-path.sh" "$name/tmp/"
+incus file push "$dir/sandbox-toolbox.sh" "$dir/sandbox-path.sh" "$dir/sandbox-isolated.sh" "$name/tmp/"
 incus exec "$name" -- su - agent -c 'bash /tmp/sandbox-toolbox.sh'
+incus exec "$name" -- su - agent -c 'bash /tmp/sandbox-isolated.sh'
 
 # Each shell sources the check, so it reads that shell's own PATH. No SSH:
-# the test sandbox has no Tailscale login.
+# the sandbox runs no SSH server, and Tailscale SSH is off.
 uid=$(incus exec "$name" -- id -u agent)
 check='. /tmp/sandbox-path.sh'
 results=$(

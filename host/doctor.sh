@@ -34,6 +34,18 @@ echo "ok    $name is running"
 
 check "Tailscale is connected" "${fix}t3-sandbox up" \
   as_agent 'tailscale status --json | jq -e ".BackendState == \"Running\""'
+check "Tailscale device is tagged tag:t3-sandbox" "${fix}t3-sandbox up" \
+  as_agent 'tailscale status --json | jq -e ".Self.Tags // [] | index(\"tag:t3-sandbox\")"'
+# Run inside, where its probes start: the sandbox reaching your devices
+# means the tailnet policy still lets tagged devices through.
+out=$(as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' 2>&1)
+case $? in
+  0) echo "ok    $name opened no SSH or HTTPS connection to your online tailnet devices (smoke check)" ;;
+  1) echo "FAIL  $name reached your other tailnet devices (${out//$'\n'/; })  ->  see $(dirname "$0")/tailnet-policy.md"
+     failed=1 ;;
+  *) echo "FAIL  isolation check couldn't tell in $name (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
+     failed=1 ;;
+esac
 check "T3 service is running" "${fix}t3-sandbox up" \
   as_agent 'systemctl --user is-active --quiet t3code.service'
 # Fetched from this host over the tailnet: the same path a linked T3 takes.

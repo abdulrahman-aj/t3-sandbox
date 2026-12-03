@@ -83,7 +83,11 @@ Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for 
 
 1. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
    run `t3-sandbox up` again, since Incus can't start until then.
-2. A Tailscale login link for the sandbox's own device.
+2. A Tailscale login link for the sandbox's own device, tagged `tag:t3-sandbox` so it can't reach your other
+   devices. Until your tailnet policy allows the tag and lets your devices reach the sandbox's HTTPS address,
+   `up` stops and prints the change to make ([host/tailnet-policy.md](host/tailnet-policy.md)); make it, then run
+   `up` again. `up` checks that address from this host, so on a host that isn't on the tailnet it only says it
+   couldn't check. A sandbox that joined before the tag asks for this login once more.
 
 It ends by printing a pairing link. Paste it into T3 on your laptop to link the sandbox. Then sign the agents in
 from T3, as the lines above the link remind you:
@@ -149,7 +153,7 @@ stopped.
 | Command | Does |
 | --- | --- |
 | `t3-sandbox shell` | Shell as the `agent` user |
-| `t3-sandbox doctor` | Check that the sandbox and T3 work and the sandbox updated in the last two days, with a fix for each failure. It also says which agents are signed in, as T3 last saw (OpenCode Go: whether its key is there), which never counts as a failure |
+| `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox is tagged and opens no SSH or HTTPS connection to your other tailnet devices (a smoke check), and it updated in the last two days, with a fix for each failure. It also says which agents are signed in, as T3 last saw (OpenCode Go: whether its key is there), which never counts as a failure |
 | `t3-sandbox pair` | Print a fresh pairing link |
 | `t3-sandbox desktop` | Start the sandbox's desktop and print its address (see [Desktop](#desktop)) |
 | `t3-sandbox desktop stop` | Stop the desktop |
@@ -259,8 +263,10 @@ addresses: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, link-local 169.254.0.0/16 
 addresses live. So the sandbox can't reach the host's services or other machines on your LAN, and port isolation
 keeps sandboxes with different `T3_SANDBOX_NAME`s on one host apart. The internet works, and so do the bridge's
 DHCP and DNS and Docker containers inside the sandbox. Tailnet traffic goes through the sandbox's own Tailscale,
-which the ACL doesn't see, so tailnet policy decides what it reaches there. On hosts set up before the ACL existed,
-the next `t3-sandbox up` moves the sandbox to the bridge, which changes its local IP address once.
+which the ACL doesn't see, so tailnet policy decides what it reaches there. The `tag:t3-sandbox` tag takes the
+sandbox out of the rules for your own devices, as [host/tailnet-policy.md](host/tailnet-policy.md) explains. On
+hosts set up before the ACL existed, the next `t3-sandbox up` moves the sandbox to the bridge, which changes its
+local IP address once.
 
 Three gaps remain. A host with a public address on one of its own interfaces is reachable there. Incus lets DNS
 and DHCP from the bridge through ahead of the ACL, to ports 53 and 67 on any of the host's addresses, so a DNS or
@@ -276,8 +282,19 @@ reach, or else DERP, which adds latency. Away from that LAN, the ACL doesn't cha
 
 Agents' `sudo apt install` never stops at a debconf question, Nix lets the agent use the binary caches that flakes
 declare once it accepts the flake's config, and mise trusts project configs under the agent's home. Every way in
-(`t3-sandbox shell`, `incus exec`, SSH, T3 and its agents) gets the same PATH, defined in `sandbox/path.sh`; `sudo`
+(`t3-sandbox shell`, `incus exec`, T3 and its agents) gets the same PATH, defined in `sandbox/path.sh`; `sudo`
 keeps Ubuntu's own.
+
+Agents are told where they are. [sandbox/AGENTS.md](sandbox/AGENTS.md) is a short note with the core rules: work
+here and never on other machines, the host and your devices are blocked, and which commands need you. It reaches
+Claude, Codex and OpenCode through their system config, which adds to your agent-config's instructions instead of
+replacing them. The `t3-sandbox` skill ([sandbox/skills/t3-sandbox](sandbox/skills/t3-sandbox/SKILL.md)) holds the
+how-tos for updates, snapshots, VMs, the desktop and sending fixes as pull requests to this repo, and `up` links it
+into each agent's skills folder. agy has no system config that T3 passes on, so it reads the rules from the skill's
+description. Nothing writes your own instruction files, and a skill of yours named `t3-sandbox` wins over this one.
+A skills folder reached through a link, the folder itself or a parent such as `~/.gemini`, is in your own tree, so
+`up` skips it and prints a line saying so; for agy, that means no sandbox rules. To fix it, link your skills into
+the folder one by one instead of linking the whole folder.
 
 Memory, CPUs and CPU priority have [limits](#limits) you can change. Deferred decisions are in
 [TODO.md](TODO.md).
@@ -310,8 +327,8 @@ and the stacked profile blocks the signals QEMU sends its own threads.
 An XFCE desktop that you and the agents share, for apps that need a screen. It runs only while started. Run
 `t3-sandbox desktop` and open the address it prints on any of your tailnet devices to watch the desktop and take
 over mouse and keyboard. Agents start it themselves with `t3-sandbox-desktop` inside the sandbox, so they can
-also hand you the address. They take screenshots with `scrot` and click and type with `xdotool`, as
-[sandbox/AGENTS.md](sandbox/AGENTS.md) tells them. `t3-sandbox desktop stop` ends the session, as does logging out
+also hand you the address. They take screenshots with `scrot` and click and type with `xdotool`, as the
+[`t3-sandbox` skill](sandbox/skills/t3-sandbox/SKILL.md) tells them. `t3-sandbox desktop stop` ends the session, as does logging out
 of XFCE.
 
 The first start installs its packages, which takes a minute or two: a 130 MB download that takes 530 MB of disk.

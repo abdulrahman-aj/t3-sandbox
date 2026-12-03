@@ -97,5 +97,29 @@ install -m 0644 "$dir/t3-sandbox-desktop.service" /etc/systemd/user/
 chmod 0755 "$dir/desktop.sh" "$dir/desktop-session.sh"
 ln -sfn "$dir/desktop.sh" /usr/local/bin/t3-sandbox-desktop
 
-# Notes for the agents, starting with how to use the desktop.
+# Tells every agent harness where it is (sandbox/AGENTS.md), through system
+# config that adds to the user's own instructions (agent-config) instead of
+# replacing them; link-skills.sh explains why agy gets the rules from a skill
+# instead. Keep the note to the core rules and a pointer to the t3-sandbox
+# skill: it's in every prompt, and the how-tos belong in the skill
+# (sandbox/skills/t3-sandbox). Every harness, not only T3_SANDBOX_AGENTS:
+# each file is read only by its own agent, so the others cost nothing, and an
+# agent added later (by `up` or by an agent with mise) finds its note there.
 install -D -m 0644 "$dir/AGENTS.md" /etc/t3-sandbox/AGENTS.md
+install -d /etc/claude-code
+ln -sfn /etc/t3-sandbox/AGENTS.md /etc/claude-code/CLAUDE.md
+# A TOML literal string: the note has no ''' and needs no escaping.
+install -d /etc/codex
+{
+  echo "# Written by t3-sandbox provisioning (sandbox/provision.sh)."
+  echo "developer_instructions = '''"
+  cat "$dir/AGENTS.md"
+  echo "'''"
+} >/etc/codex/config.toml
+# OpenCode combines "instructions" from every config file and reads comments
+# in .json. Owned by provisioning like the files above; the note says so.
+install -d /etc/opencode
+cat >/etc/opencode/opencode.json <<'EOF'
+// Written by t3-sandbox provisioning (sandbox/provision.sh).
+{"instructions": ["/etc/t3-sandbox/AGENTS.md"]}
+EOF

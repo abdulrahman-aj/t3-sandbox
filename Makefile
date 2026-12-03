@@ -8,7 +8,7 @@ VERSION := $(shell sed -n 's/^version=//p' bin/t3-sandbox)
 help:
 	@printf '%s\n' \
 	  'make install     Install t3-sandbox into PREFIX (default ~/.local; DESTDIR too)' \
-	  'make check       Lint the scripts' \
+	  'make check       Lint the scripts and run the quick tests' \
 	  'make packages    Build the .deb, .rpm and Arch package into out/packages' \
 	  'make test-host   Test host setup in a throwaway VM (DISTRO=images:debian/13)' \
 	  'make test-repos  Install this version from the published repos on each distro'
@@ -25,6 +25,8 @@ install:
 
 check:
 	shellcheck bin/t3-sandbox completions/t3-sandbox.bash host/*.sh package/*.sh sandbox/*.sh test/*.sh release/*.sh windows/*.sh
+	bash test/tailnet-policy.sh
+	bash test/https-connects.sh
 
 packages:
 	rm -rf out/packages && mkdir -p out/packages
