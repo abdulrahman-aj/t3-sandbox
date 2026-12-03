@@ -78,18 +78,20 @@ told=/usr/local/share/t3-sandbox/agents-told.sh
 check agents-told bash "$told" claude,codex,opencode,agy
 # And it says so when a user's config undoes that: a developer_instructions
 # of theirs replaces Codex's note, and a skills folder linked as a whole gets
-# no skill.
+# no skill. Each against a control that differs only in that, so a failure
+# for another reason (codex not running, say) doesn't count.
 codex_untold() {
   local h=$tmp/codex-home
-  mkdir -p "$h" && printf "developer_instructions = 'mine'\n" >"$h/config.toml" || return
-  ! CODEX_HOME=$h bash "$told" codex
+  mkdir -p "$h" && printf 'model = "x"\n' >"$h/config.toml" && CODEX_HOME=$h bash "$told" codex || return
+  printf "developer_instructions = 'mine'\n" >"$h/config.toml" && ! CODEX_HOME=$h bash "$told" codex
 }
 check codex-untold codex_untold
 agy_untold() {
   local h=$tmp/linked-home
-  mkdir -p "$h/dotfiles/gemini/config/skills" && ln -s dotfiles/gemini "$h/.gemini" || return
-  HOME=$h bash /usr/local/share/t3-sandbox/link-skills.sh >/dev/null 2>&1
-  ! HOME=$h bash "$told" agy
+  mkdir -p "$h/dotfiles/gemini/config/skills" && ln -s dotfiles/gemini "$h/.gemini" &&
+    HOME=$h bash /usr/local/share/t3-sandbox/link-skills.sh 2>/dev/null || return
+  HOME=$h bash "$told" agy && return 1
+  rm "$h/.gemini" && HOME=$h bash /usr/local/share/t3-sandbox/link-skills.sh 2>/dev/null && HOME=$h bash "$told" agy
 }
 check agy-untold agy_untold
 # The skill's description, which agy reads the rules from, fits the 1,024

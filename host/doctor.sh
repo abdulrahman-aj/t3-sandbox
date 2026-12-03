@@ -86,7 +86,14 @@ fi
 check "GitHub is signed in" "${fix}t3-sandbox up" as_agent 'gh auth status'
 # Each agent is still told it's in the sandbox (agents-told.sh says why).
 # Piped in, so a sandbox set up by an older version is checked too.
-as_agent "bash -s -- $(printf %q "$agents")" <"$(dirname "$0")/../sandbox/agents-told.sh" || failed=1
+out=$(as_agent "bash -s -- $(printf %q "$agents") $(printf %q "$fix")" <"$(dirname "$0")/../sandbox/agents-told.sh" 2>&1) ||
+  failed=1
+# No verdict lines means it couldn't run at all, as when su fails.
+if grep -E '^(ok|FAIL) ' <<<"$out" >/dev/null; then
+  echo "$out"
+else
+  echo "FAIL  Couldn't check whether the agents are told they're in the sandbox (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
+fi
 # The agents' sign-ins, for information: they never fail doctor.
 bash "$(dirname "$0")/sign-ins.sh" "$name" "$agents" doctor
 

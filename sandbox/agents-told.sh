@@ -11,42 +11,52 @@
 # skip it; a skill of the user's named t3-sandbox wins over ours. For agy the
 # skill is the only way the rules arrive (link-skills.sh says why).
 #
-# Usage: agents-told.sh AGENTS  (comma-separated; prints a line per agent,
-# exits 1 if any isn't told)
+# Usage: agents-told.sh AGENTS [FIX]  (AGENTS comma-separated; FIX goes
+# before each `t3-sandbox up`, as doctor's own fixes carry a non-default
+# T3_SANDBOX_NAME. Prints a line per agent, exits 1 if any isn't told.)
 set -uo pipefail
 
 note=/etc/t3-sandbox/AGENTS.md
 skills=/usr/local/share/t3-sandbox/skills
+up="${2:-}t3-sandbox up"
+# Empty if the note is gone, which then fails every note check below rather
+# than matching everything.
+marker=$(head -n1 "$note" 2>/dev/null)
 failed=0
 
-# Sets why and how when the skill isn't ours in folder $1.
+# Sets why and how when the skill isn't working in folder $1.
 skill() {
-  local d=$1 shown=${1/#$HOME/\~}
-  # Judged by where it resolves, as link-skills.sh judges ours.
-  [[ $(realpath -m "$d/t3-sandbox") == "$(realpath -m "$skills/t3-sandbox")" ]] && return 0
-  if [[ -e $d/t3-sandbox || -L $d/t3-sandbox ]]; then
-    why="$shown/t3-sandbox is your own skill, which replaces the sandbox's"
-    how="rename yours, then t3-sandbox up"
-  # Compared below a resolved HOME, as link-skills.sh does, so a home that is
-  # itself a link doesn't count.
-  elif [[ $(realpath -m "$d") != "$(realpath -m "$HOME")${d#"$HOME"}" ]]; then
+  local d=$1 shown=${1/#$HOME/\~} link=$1/t3-sandbox
+  # Judged by where it resolves, as link-skills.sh judges ours, and by the
+  # skill being there, since a link can outlive its target.
+  [[ $(realpath -m "$link") == "$(realpath -m "$skills/t3-sandbox")" && -f $link/SKILL.md ]] && return 0
+  # First, as link-skills.sh checks it first: until this is fixed, `up`
+  # changes nothing in the folder, whatever is in it. Compared below a
+  # resolved HOME, as link-skills.sh does, so a home that is itself a link
+  # doesn't count.
+  if [[ $(realpath -m "$d") != "$(realpath -m "$HOME")${d#"$HOME"}" ]]; then
     why="$shown is reached through a link into your own files, so up doesn't add the skill there"
-    how="link your skills into $shown one by one instead of linking it or a folder above it, then t3-sandbox up"
+    how="link your skills into $shown one by one instead of linking it or a folder above it, then $up"
+  # Anything but a link into our tree is the user's, as link-skills.sh
+  # decides; it replaces a link of ours, broken or not.
+  elif [[ -e $link || -L $link ]] && ! [[ -L $link && $(realpath -m "$link") == "$(realpath -m "$skills")"/* ]]; then
+    why="$shown/t3-sandbox is your own skill, which replaces the sandbox's"
+    how="rename yours, then $up"
   else
     why="the t3-sandbox skill isn't in $shown"
-    how="t3-sandbox up"
+    how=$up
   fi
   return 1
 }
 
-IFS=, read -ra agents <<<"${1:?usage: agents-told.sh AGENTS}"
+IFS=, read -ra agents <<<"${1:?usage: agents-told.sh AGENTS [FIX]}"
 for agent in "${agents[@]}"; do
   why='' how=''
   case $agent in
     claude)
       label=Claude
       if ! cmp -s /etc/claude-code/CLAUDE.md "$note"; then
-        why="/etc/claude-code/CLAUDE.md isn't the sandbox note" how="t3-sandbox up"
+        why="/etc/claude-code/CLAUDE.md isn't the sandbox note" how=$up
       else
         skill ~/.claude/skills
       fi
@@ -54,17 +64,18 @@ for agent in "${agents[@]}"; do
     codex)
       label=Codex
       # Not grep -q: pipefail would report the SIGPIPE it leaves codex.
-      if ! codex debug prompt-input 2>/dev/null | grep -F "$(head -n1 "$note")" >/dev/null; then
+      if ! { [[ -n $marker ]] && codex debug prompt-input 2>/dev/null | grep -F -- "$marker" >/dev/null; }; then
         why="Codex's prompt lacks the sandbox note"
-        how="move developer_instructions out of ~/.codex/config.toml (into ~/.codex/AGENTS.md), or t3-sandbox up"
+        how="move developer_instructions out of ~/.codex/config.toml (into ~/.codex/AGENTS.md), or $up"
       else
         skill ~/.agents/skills
       fi
       ;;
     opencode)
       label=OpenCode
-      if ! opencode debug config 2>/dev/null | jq -e --arg n "$note" '[.. | strings] | index($n)' >/dev/null 2>&1; then
-        why="OpenCode's config lacks the sandbox note" how="t3-sandbox up"
+      if ! { [[ -n $marker ]] && opencode debug config 2>/dev/null |
+        jq -e --arg n "$note" '[.. | strings] | index($n)' >/dev/null 2>&1; }; then
+        why="OpenCode's config lacks the sandbox note" how=$up
       else
         skill ~/.config/opencode/skills
       fi
