@@ -21,6 +21,14 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
 - [ ] **Windows hosts.** A sandbox for when a dual-boot PC runs Windows: WSL2 with a Debian distro running the
   Linux package, set up by one PowerShell command. Design and spike plan in [docs/windows.md](docs/windows.md);
   it ships only if a real Windows 11 machine passes the KVM and start-at-boot gates.
+- [ ] **T3 Connect.** The sandbox is reachable only over Tailscale: `up` runs `t3 up --no-lan --no-connect` and
+  publishes T3 with Tailscale Serve. T3's own default for a new machine is T3 Connect, so users without Tailscale
+  can't use the sandbox. A Connect-only mode would keep the sandbox off the tailnet entirely, which drops the tag,
+  the tailnet policy edits, MagicDNS and HTTPS certificates and the second Tailscale login; the Incus ACL still
+  blocks the LAN. In return, traffic goes through T3's relay, and anyone signed in to the user's T3 account can
+  connect unless T3's approval for new devices is on. doctor, `isolated.sh`, the Windows boot task's Tailscale
+  restart and the README all assume Tailscale. Deferred until after 0.2.1; first test `t3 up --headless --connect`
+  in a sandbox.
 - [ ] **Fresh-setup walkthrough.** CI can't run `t3-sandbox up` end to end, because its Tailscale and GitHub
   logins need a person. So the maintainer sets up a sandbox on a fresh machine, from installing the package to
   signing in every agent in T3: once on Linux, now that agents sign in from T3, and once on Windows when its
