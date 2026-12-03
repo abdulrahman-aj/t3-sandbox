@@ -78,13 +78,16 @@ fi
 # it behind Settings → Labs → Linked environments and has no command for it,
 # so it goes into T3's settings file, which T3 reads live. Linking only lets
 # those machines in; the sandbox still can't reach them (tailnet policy).
-# Only when unset, so a user who turned it off keeps it off.
+# Every run, as `t3 up` resets LAN and Connect: T3 saves "off" by leaving the
+# key out, so an unset key can't tell a user's choice from no choice.
 settings=~/.t3/userdata/settings.json
 mkdir -p "${settings%/*}"
-[[ -s $settings ]] || echo '{}' >"$settings"
-if ! jq -e 'has("linkedEnvironmentsEnabled")' "$settings" >/dev/null; then
-  jq '.linkedEnvironmentsEnabled = true' "$settings" >"$settings.new" && mv "$settings.new" "$settings"
-fi
+# 0600, as T3 creates it.
+[[ -e $settings ]] || (umask 077 && : >"$settings")
+# Written through a link and keeping the file's mode, as T3 does. An empty
+# file reads as {}; a malformed one stops here rather than being replaced.
+new=$(jq -n '(first(inputs) // {}) | .linkedEnvironmentsEnabled = true' "$settings")
+printf '%s\n' "$new" >"$settings"
 
 # The sandbox's skills, in every harness (link-skills.sh says why).
 bash "$dir/link-skills.sh"
