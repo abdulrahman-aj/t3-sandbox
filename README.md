@@ -347,6 +347,10 @@ other people on your tailnet, since anyone in the desktop has the agent's root.
 (needs Incus and about 8 GiB of free RAM). CI runs it for every distro on each PR. The Windows workflow runs the
 installer on GitHub's Windows runner when `windows/` changes.
 
+Agents read `sandbox/AGENTS.md` and the skill in `sandbox/skills/` inside the sandbox, where the `t3-sandbox` command
+and its settings don't exist. Describe what an agent can check there, and name a host setting only as what the user
+changes.
+
 To release: bump `version` in `bin/t3-sandbox` in a PR, merge it, then tag that main commit `v<version>` and push
 the tag. The Packages workflow builds and waits for `abdulrahman-aj-release` to approve the `release` environment;
 only then does it sign, publish the GitHub Release and the pacman repo, and deploy the apt and dnf repos and the Windows installer to Pages.
