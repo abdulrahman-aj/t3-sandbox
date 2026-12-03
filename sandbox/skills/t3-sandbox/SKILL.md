@@ -9,6 +9,15 @@ You run as `agent` in an unprivileged Incus system container (Ubuntu) on the use
 through passwordless sudo, and none on the host: the container is the boundary. T3 runs here as the user service
 `t3code.service`, and the user reaches it from their other devices over the tailnet.
 
+## Checking what the sandbox can do
+
+The `t3-sandbox` command and its `T3_SANDBOX_*` settings exist only on the host. Neither is installed or set here,
+so their absence tells you nothing. To say what the sandbox can do, check it here:
+
+- VMs: there's a `/dev/kvm` when the user turned them on.
+- Memory: the limit is `/sys/fs/cgroup/memory.max`, in bytes. `free` can show the host's memory instead.
+- CPUs: `nproc`. `/sys/fs/cgroup/cpu.weight` is 1 at low priority, the default.
+
 ## Maintaining it
 
 Install what you need with apt, mise, nix or Docker. A nightly unit updates Ubuntu, the mise tools and T3 at about
@@ -41,9 +50,10 @@ so don't debug them. The internet works.
 
 ## VMs
 
-Only if the user turned them on (`T3_SANDBOX_VMS=1`) is there a `/dev/kvm`, for QEMU with KVM or Incus VMs. Incus
-here needs its bridge made with `incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false` and, on a
-host with AppArmor, `incus profile set default raw.apparmor=signal,`.
+When there's a `/dev/kvm`, VMs work, with QEMU and KVM or as Incus VMs. Without it, the user can turn them on with
+`T3_SANDBOX_VMS=1` on the host, then `t3-sandbox up`. Incus here needs its bridge made with
+`incus network create incusbr0 ipv4.firewall=false ipv6.firewall=false` and, on a host with AppArmor,
+`incus profile set default raw.apparmor=signal,`.
 
 ## Desktop
 
