@@ -195,7 +195,8 @@ On a desktop, a tray icon shows whether the sandbox runs, whether t3-sandbox has
 `t3-sandbox doctor` found a problem. An update is a newer release on GitHub, which it checks for every 6 hours, or
 an installed version that `t3-sandbox up` hasn't applied yet; `up` records the version it applied on the sandbox
 when it succeeds. Doctor runs in the background every 6 hours, 30 minutes after a failure, and after the sandbox
-starts, stops or changes version. The menu:
+starts, stops or changes version. The icon is a "T3" tile with a badge: green while the sandbox runs, blue for
+an update and red for a problem. While the sandbox is stopped, the tile is grey, with no badge. The menu:
 
 - **Open T3** opens the sandbox's HTTPS address, or says why it can't, such as Tailscale being off on this computer.
 - **Update**, shown only when there is one, opens a terminal. On Linux it runs the distro's full upgrade
@@ -211,7 +212,8 @@ that servers don't get it: install `python3-gi` (Debian, Ubuntu), `python3-gobje
 `python-gobject` (Arch) if your desktop lacks it. Copying uses `wl-copy`, KDE's Klipper, `xclip` or `xsel`,
 whichever works first. The desktop starts it at login from `/etc/xdg/autostart/t3-sandbox-tray.desktop`, and
 `t3-sandbox tray` starts it now. To turn it off, copy that file to `~/.config/autostart/` and add `Hidden=true`.
-On Windows, setup starts it at each logon. NixOS has no tray yet.
+On Windows, setup starts it at each logon. Windows 11 would hide the icon under the taskbar's ^ menu, so the tray
+moves it onto the taskbar the first time it shows. If you hide it again, it stays hidden. NixOS has no tray yet.
 
 Without a tray, `t3-sandbox doctor` prints the same updates as `info` lines, and the package says to run
 `t3-sandbox up` after each upgrade.

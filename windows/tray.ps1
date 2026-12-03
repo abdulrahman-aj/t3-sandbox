@@ -33,21 +33,71 @@ function Add-LogLine([string]$message) {
   Add-Content -Path $log -Value "$(Get-Date -Format s) $message"
 }
 
-# A coloured dot, drawn rather than shipped, so there's no icon file to fetch.
-function ConvertTo-Icon([int[]]$rgb) {
-  $bitmap = New-Object Drawing.Bitmap 16, 16
+# Without this, Windows reports the small icon size at 96 DPI and stretches
+# the icon on a scaled display, such as 32 pixels at 4K.
+Add-Type -Namespace T3Sandbox -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[void][T3Sandbox.Dpi]::SetProcessDPIAware()
+
+# The Linux tray's icon (package/icons): a "T3" tile with a status badge,
+# or grey with none while stopped. Drawn rather than shipped, so there's no
+# icon file to fetch, at the system's small icon size. Coordinates are the
+# SVGs' 22-unit grid.
+function ConvertTo-Icon([string]$badge) {
+  $n = [Windows.Forms.SystemInformation]::SmallIconSize.Width
+  $s = $n / 22
+  $bitmap = New-Object Drawing.Bitmap $n, $n
   $graphics = [Drawing.Graphics]::FromImage($bitmap)
   $graphics.SmoothingMode = 'AntiAlias'
-  $graphics.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb($rgb[0], $rgb[1], $rgb[2]))), 1, 1, 14, 14)
+  $graphics.TextRenderingHint = 'AntiAliasGridFit'
+  $tile, $ink = if ($badge) { '#e6e6e6', '#1a1820' } else { '#8c8c8c', '#3a3a3a' }
+  $x = 1.5 * $s; $y = 2.5 * $s; $w = 18 * $s; $h = 16 * $s; $d = 7 * $s
+  $path = New-Object Drawing.Drawing2D.GraphicsPath
+  $path.AddArc($x, $y, $d, $d, 180, 90)
+  $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+  $path.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+  $path.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+  $path.CloseFigure()
+  $graphics.FillPath((New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml($tile))), $path)
+  $font = New-Object Drawing.Font 'Segoe UI', (9 * $s), ([Drawing.FontStyle]::Bold), ([Drawing.GraphicsUnit]::Pixel)
+  $format = New-Object Drawing.StringFormat
+  $format.Alignment = 'Center'
+  $format.LineAlignment = 'Center'
+  $graphics.DrawString('T3', $font, (New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml($ink))),
+    [Drawing.RectangleF]::new(0.4 * $s, $y, $w, $h), $format)
+  if ($badge) {
+    $r = 3.8 * $s
+    $graphics.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml($badge))), (18 * $s - $r), (18 * $s - $r), (2 * $r), (2 * $r))
+    $graphics.DrawEllipse((New-Object Drawing.Pen ([Drawing.ColorTranslator]::FromHtml('#1a1820')), (1.2 * $s)), (18 * $s - $r), (18 * $s - $r), (2 * $r), (2 * $r))
+  }
   $graphics.Dispose()
   [Drawing.Icon]::FromHandle($bitmap.GetHicon())
 }
 $icons = @{
-  ok      = ConvertTo-Icon 46, 158, 79
-  update  = ConvertTo-Icon 47, 127, 214
-  problem = ConvertTo-Icon 217, 59, 59
-  stopped = ConvertTo-Icon 138, 138, 138
+  ok      = ConvertTo-Icon '#2e9e4f'
+  update  = ConvertTo-Icon '#2f7fd6'
+  problem = ConvertTo-Icon '#d93b3b'
+  stopped = ConvertTo-Icon ''
 }
+
+# Windows 11 hides a new tray icon under the ^ overflow, where an update
+# would go unseen, so the tray puts its icon on the taskbar once. The setting
+# is IsPromoted under the undocumented NotifyIconSettings key, whose subkey
+# for an icon appears only after the icon first shows; ours is
+# powershell.exe's with our tooltip. Only while IsPromoted is absent:
+# Explorer writes it when the user moves the icon, so one they hid stays
+# hidden. Explorer applies the change at once. Returns whether it found the
+# subkey.
+function Show-OnTaskbar {
+  foreach ($key in Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue) {
+    $values = Get-ItemProperty $key.PSPath
+    if ($values.ExecutablePath -like '*\powershell.exe' -and $values.InitialTooltip -like 't3-sandbox*') {
+      if ($null -eq $values.IsPromoted) { Set-ItemProperty $key.PSPath -Name IsPromoted -Value 1 -Type DWord }
+      return $true
+    }
+  }
+  return $false
+}
+$promoted = $false
 
 $status = @{}
 $doctorOk = $null # $null: not run since the sandbox last changed
@@ -242,6 +292,7 @@ $timer.Add_Tick({
       if ((Get-Date) -ge $script:nextPoll) {
         $script:nextPoll = (Get-Date).AddSeconds($statusEvery)
         Request-Status
+        if (-not $script:promoted) { $script:promoted = Show-OnTaskbar }
       }
     } catch { Add-LogLine "error: $_" }
   })
