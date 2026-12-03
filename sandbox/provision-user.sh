@@ -92,7 +92,8 @@ new=$(jq -s 'if length == 0 then {}
   elif length == 1 and (.[0] | type) == "object" then .[0]
   else error("not one JSON object") end | .linkedEnvironmentsEnabled = true' "$real")
 tmp=$(mktemp -p "${real%/*}")
-{ chmod --reference="$real" "$tmp" && printf '%s\n' "$new" >"$tmp" && mv "$tmp" "$real"; } ||
+# The mode after the write, so a read-only file can still be replaced.
+{ printf '%s\n' "$new" >"$tmp" && chmod --reference="$real" "$tmp" && mv "$tmp" "$real"; } ||
   { rm -f "$tmp"; exit 1; }
 
 # The sandbox's skills, in every harness (link-skills.sh says why).
