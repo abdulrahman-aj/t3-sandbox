@@ -73,5 +73,18 @@ if jq -e '.service.installed == false' <<<"$status" >/dev/null; then
   t3 service install
 fi
 
+# Lets the user's other machines link this sandbox as an environment, so
+# their agents can send work here, which is what the sandbox is for. T3 keeps
+# it behind Settings → Labs → Linked environments and has no command for it,
+# so it goes into T3's settings file, which T3 reads live. Linking only lets
+# those machines in; the sandbox still can't reach them (tailnet policy).
+# Only when unset, so a user who turned it off keeps it off.
+settings=~/.t3/userdata/settings.json
+mkdir -p "${settings%/*}"
+[[ -s $settings ]] || echo '{}' >"$settings"
+if ! jq -e 'has("linkedEnvironmentsEnabled")' "$settings" >/dev/null; then
+  jq '.linkedEnvironmentsEnabled = true' "$settings" >"$settings.new" && mv "$settings.new" "$settings"
+fi
+
 # The sandbox's skills, in every harness (link-skills.sh says why).
 bash "$dir/link-skills.sh"

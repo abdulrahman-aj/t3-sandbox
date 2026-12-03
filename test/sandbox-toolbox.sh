@@ -98,6 +98,8 @@ agy_untold() {
   rm "$h/.gemini" && HOME=$h bash /usr/local/share/t3-sandbox/link-skills.sh 2>/dev/null && HOME=$h bash "$told" agy
 }
 check agy-untold agy_untold
+# Other machines can link the sandbox (provision-user.sh).
+check linked-environments jq -e '.linkedEnvironmentsEnabled == true' ~/.t3/userdata/settings.json
 # The skill's description, which agy reads the rules from, fits the 1,024
 # characters skill specs allow.
 skills=/usr/local/share/t3-sandbox/skills
