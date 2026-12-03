@@ -84,16 +84,16 @@ settings=~/.t3/userdata/settings.json
 mkdir -p "${settings%/*}"
 # 0600, as T3 creates it.
 [[ -e $settings ]] || (umask 077 && : >"$settings")
-# As T3 writes it: beside the file a link points to, keeping its mode, then
-# renamed, so a full disk leaves the old file whole (and a .new the next run
-# replaces). An empty file reads as {}; anything but one JSON object stops
-# here rather than being replaced.
+# As T3 writes it: a new file beside the one a link points to, with its mode,
+# then renamed, so a full disk leaves the old file whole. An empty file reads
+# as {}; anything but one JSON object stops here rather than being replaced.
 real=$(readlink -f "$settings")
-new=$(jq -s 'if length > 1 then error("more than one JSON value")
-  else (.[0] // {}) | .linkedEnvironmentsEnabled = true end' "$real")
-cp -p "$real" "$real.new"
-printf '%s\n' "$new" >"$real.new"
-mv "$real.new" "$real"
+new=$(jq -s 'if length == 0 then {}
+  elif length == 1 and (.[0] | type) == "object" then .[0]
+  else error("not one JSON object") end | .linkedEnvironmentsEnabled = true' "$real")
+tmp=$(mktemp -p "${real%/*}")
+{ chmod --reference="$real" "$tmp" && printf '%s\n' "$new" >"$tmp" && mv "$tmp" "$real"; } ||
+  { rm -f "$tmp"; exit 1; }
 
 # The sandbox's skills, in every harness (link-skills.sh says why).
 bash "$dir/link-skills.sh"
