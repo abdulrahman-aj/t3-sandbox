@@ -12,14 +12,21 @@ never reaches a sandbox whose user forgets.
 
 Decided with the maintainer:
 
-- One setting, `T3_SANDBOX_AUTO_UPDATE`, that means the same on every OS: new t3-sandbox versions reach the
-  sandbox without anyone running `up`.
-- Off by default. `up` offers it once.
-- On Linux hosts, the user's own system upgrades bring the new package, as they do for every other package. The
-  nightly job never runs the host's package manager there, so there's no partial upgrade on Arch and nothing to
-  maintain per distro. On Windows, the WSL distro belongs to t3-sandbox, so the job upgrades the distro's packages
-  too.
-- `doctor` reports the result.
+- One setting, `T3_SANDBOX_AUTO_UPDATE`, off by default. `up` offers it once.
+- With it on, a newly installed t3-sandbox reaches the sandbox overnight, without anyone running `up`. That part is
+  the same on every OS.
+- Installing the new version is not the same everywhere:
+
+  | Host | What installs a new t3-sandbox |
+  |---|---|
+  | Windows | The nightly job, because the WSL distro belongs to t3-sandbox |
+  | Arch, Debian, Ubuntu, Fedora | The user's own system upgrades, as for every other package |
+  | NixOS | The user's flake update and rebuild |
+
+  The job never runs a Linux host's package manager. The host is the user's own system, and on Arch a refresh
+  without a full upgrade is the partial-upgrade state Arch warns against. So a Linux host is hands-off only as
+  far as its owner keeps it upgraded.
+- `doctor` reports the result, and says when a newer release is out than the one installed.
 
 ## The setting and the offer
 
@@ -150,10 +157,18 @@ shows until a night upgrades the distro cleanly. Fixes carry the
 
 A failure fails `doctor`, as a stalled nightly update does.
 
+Whatever the setting, `doctor` also asks GitHub for the latest release, with a timeout of a few seconds, and prints
+nothing about it when GitHub can't be reached. When the release is newer than the installed package:
+
+```
+info  t3-sandbox 0.2.3 is out; this host has 0.2.2  ->  upgrade your system's packages
+```
+
+The fix reads "run the install command again" on Windows and "update the t3-sandbox flake input, then rebuild" on
+NixOS. It's `info`, not `FAIL`, because a release a day old isn't a fault.
+
 ## Not covered
 
-- **A Linux host whose packages are never upgraded** never gets new versions. `doctor` could later compare the
-  installed version with the latest release.
 - **Windows-side files.** `keep-running.ps1` and the `t3-sandbox` command live in `%LOCALAPPDATA%`, outside the
   distro, so apt doesn't update them. Re-running the install command does. They change rarely, so this design
   leaves them out.
