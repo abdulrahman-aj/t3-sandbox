@@ -109,7 +109,7 @@ added.
 The tray icon runs in the user's session, since the boot task runs in session 0, where no icon can show. It asks
 `t3-sandbox _status` in the distro, only while the distro runs, so it never restarts a distro that `wsl --shutdown`
 stopped. Its Update reruns the newest `install.ps1` from Pages with `-Update`. When the Windows side needs nothing
-new (WSL is current, the boot task exists and `keep-running.ps1` didn't change), that upgrades the distro's package
+new (WSL is current, the boot task exists and runs the release's `keep-running.ps1`), that upgrades the distro's package
 and runs `t3-sandbox up` without asking for administrator approval or restarting the boot task. Otherwise it runs the
 full setup, with its one prompt.
 

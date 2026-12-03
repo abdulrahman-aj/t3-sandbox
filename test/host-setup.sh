@@ -80,13 +80,18 @@ else
     *) echo "no package for $image" >&2; exit 1 ;;
   esac
   # The package says to run up after an upgrade, for hosts without a tray,
-  # but not after the first install.
+  # but not after the first install. Matched on the command it names, not
+  # its wording: `t3-sandbox up` as words, which "t3-sandbox upgraded" isn't.
   out=$(in_vm sh -c "$install" 2>&1) || { echo "$out"; exit 1; }
   echo "$out"
-  [[ $out != *"run t3-sandbox up"* ]] || { echo "the first install said to run up" >&2; exit 1; }
+  ! grep -qw 't3-sandbox up' <<<"$out" || { echo "the first install said to run up" >&2; exit 1; }
   out=$(in_vm sh -c "$reinstall" 2>&1) || { echo "$out"; exit 1; }
   echo "$out"
-  [[ $out == *"run t3-sandbox up"* ]] || { echo "the upgrade didn't say to run up" >&2; exit 1; }
+  grep -qw 't3-sandbox up' <<<"$out" || { echo "the upgrade didn't say to run up" >&2; exit 1; }
+  # A packaged t3-sandbox updates with the system's packages, unlike a
+  # `make install` copy.
+  [[ $(in_vm bash /usr/share/t3-sandbox/host/upgrade.sh command) == sudo\ * ]] ||
+    { echo "the package's update isn't the system upgrade" >&2; exit 1; }
   if [[ -n $btrfs ]]; then
     # After the install, which brings btrfs-progs, and with Incus stopped:
     # some distros start it on install. Copied, then mounted by the reboot
@@ -209,9 +214,11 @@ in_vm incus config set test-sandbox user.t3-sandbox.version=999.9.0
 # after 999.9 as versions, not as text.
 expect "installed but not applied" "$(update a 999.10.0)" up
 expect "installed and applied" "$(update a 999.9.0)" ''
+expect "an older version installed, as after a rollback" "$(update a 999.8.0)" up
 expect "doctor, installed but not applied" "$(doctor_infos 999.10.0)" 1
 expect "doctor, nothing to do" "$(doctor_infos 999.9.0)" 0
-# GitHub's latest release is newer than 0.0.1.
+# GitHub's latest release is newer than 0.0.1, here applied as well.
+in_vm incus config set test-sandbox user.t3-sandbox.version=0.0.1
 expect "a newer release" "$(update b 0.0.1)" release
 [[ -n $(status b 0.0.1 | sed -n 's/^latest=//p') ]] || { echo "FAIL no latest release" >&2; exit 1; }
 # The trays reuse the answer, even while GitHub is unreachable.

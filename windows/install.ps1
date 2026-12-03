@@ -186,6 +186,12 @@ function Get-TaskSetting {
     -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
 }
 
+# Which keep-running.ps1 the boot task runs, or runs when it next starts, for
+# the tray's Update (Install-PackageOnly).
+function Save-TaskCode {
+  (Get-FileHash (Join-Path $dir 'keep-running.ps1')).Hash | Set-Content (Join-Path $dir 'keep-running.started')
+}
+
 # (Re)starts the boot task and waits up to SECONDS for it to log that it
 # started the distro. keep-running.ps1 starts it at once when WSL works and
 # keeps retrying when it doesn't, so that long without success means it
@@ -205,6 +211,7 @@ function Invoke-BootTask([int]$seconds = 90) {
   $log = Join-Path $dir 'keep-running.log'
   $offset = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
   try { Start-ScheduledTask -TaskName 't3-sandbox' } catch { Write-Warning $_; return $false }
+  Save-TaskCode
   $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $deadline) {
     try {
@@ -281,18 +288,19 @@ function Invoke-Tray {
 }
 
 # The tray's Update, when the Windows side needs nothing new: no WSL
-# install, no task to register, and the same keep-running.ps1, which takes
-# effect only when the boot task restarts. Then the distro's package and
+# install, no task to register, and the keep-running.ps1 that the boot task
+# runs (Save-TaskCode): a new one takes effect only when a full setup
+# restarts the task. Not the one in $dir, which a full setup cancelled at
+# its Windows prompt has already replaced. Then the distro's package and
 # `up` are all there is, and neither needs an administrator. Sets
 # $script:packageOnly when it did that; not a return value, for the reason
 # Install-Sandbox gives.
 function Install-PackageOnly {
-  $keepRunning = Join-Path $dir 'keep-running.ps1'
-  $before = if (Test-Path $keepRunning) { (Get-FileHash $keepRunning).Hash } else { '' }
+  $started = Get-Content (Join-Path $dir 'keep-running.started') -ErrorAction SilentlyContinue
   Copy-SetupFile
   $wslOk = (Test-Path $wsl) -and [version](Get-Item $wsl).VersionInfo.ProductVersion -ge $wslVersion
   $task = Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
-  if (-not ($wslOk -and (Get-Distro) -and $task -and $before -eq (Get-FileHash $keepRunning).Hash)) {
+  if (-not ($wslOk -and (Get-Distro) -and $task -and $started -eq (Get-FileHash (Join-Path $dir 'keep-running.ps1')).Hash)) {
     Write-Host 'The Windows side changed too, so setup runs in full.'
     return
   }
@@ -487,7 +495,9 @@ function Install-Sandbox {
       Write-Warning "Task Scheduler refused a start-at-boot task without a password: $_"
     }
   }
-  if (-not $SetupOnly) {
+  if ($SetupOnly) {
+    if ($task -and $task.State -ne 'Running') { Save-TaskCode }
+  } else {
     # Whether the task, new or left by an earlier run, starts the distro.
     # Restarted even when it runs, since only a start's log shows that. Task
     # Scheduler runs a started task under its logon type, as at boot.

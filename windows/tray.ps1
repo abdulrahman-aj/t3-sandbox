@@ -102,6 +102,7 @@ $promoted = $false
 $status = @{}
 $doctorOk = $null # $null: not run since the sandbox last changed
 $doctorRunning = $false
+$doctorStale = $false # the sandbox changed while doctor ran
 $doctorDue = (Get-Date).AddSeconds($doctorAfterStart)
 $seen = $null # the sandbox as the last poll found it
 $polling = $false
@@ -168,6 +169,7 @@ function Read-Status([hashtable]$new) {
   $now = "$($new.state) $($new.applied) $($new.installed)"
   if ($null -ne $script:seen -and $now -ne $script:seen) {
     $script:doctorDue = (Get-Date).AddSeconds(60)
+    $script:doctorStale = $true
     if ($null -ne $script:doctorOk) { $script:doctorOk = $null; $changed = $true }
   }
   $script:seen = $now
@@ -201,9 +203,13 @@ function Request-Status {
 
 function Invoke-Doctor {
   $script:doctorRunning = $true
+  $script:doctorStale = $false
   Invoke-Background @($wsl, '-d', $distro, '--exec', 't3-sandbox', 'doctor') {
     param($job)
     $script:doctorRunning = $false
+    # Its verdict is on the sandbox before the change, whose own check is
+    # already due.
+    if ($script:doctorStale) { return }
     $script:doctorOk = $job.Code -eq 0
     $script:doctorDue = (Get-Date).AddSeconds($(if ($script:doctorOk) { $doctorEvery } else { $doctorRetry }))
     Show-State

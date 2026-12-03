@@ -7,6 +7,13 @@
 #        upgrade.sh run T3_SANDBOX   (upgrade, then run T3_SANDBOX up)
 set -euo pipefail
 
+# Whether a package installed this copy of t3-sandbox.
+packaged() {
+  local self
+  self=$(readlink -f "$0")
+  { dpkg-query -S "$self" || rpm -qf "$self" || pacman -Qqo "$self"; } >/dev/null 2>&1
+}
+
 # The whole system, not t3-sandbox alone: Arch supports no partial upgrades,
 # and it's what each distro's users run anyway. WSL and NixOS have no tray,
 # so only doctor shows theirs.
@@ -17,6 +24,12 @@ upgrade_command() {
   fi
   # shellcheck source=/dev/null # the host's
   . /etc/os-release
+  # A copy that `make install` made, which no package owns, doesn't change
+  # with the system's packages.
+  if [[ $ID != nixos ]] && ! packaged; then
+    echo 'in your t3-sandbox checkout, git pull && make install'
+    return
+  fi
   case " $ID ${ID_LIKE:-} " in
     *" arch "*) echo 'sudo pacman -Syu' ;;
     *" debian "* | *" ubuntu "*) echo 'sudo apt update && sudo apt upgrade' ;;
@@ -30,8 +43,8 @@ case ${1-} in
   command) upgrade_command ;;
   run)
     t3_sandbox=${2:?usage: upgrade.sh run T3_SANDBOX}
-    cmd=$(upgrade_command) && [[ $cmd == sudo* ]] ||
-      { echo "this host has no upgrade command; update t3-sandbox, then run t3-sandbox up" >&2; exit 1; }
+    cmd=$(upgrade_command) || cmd='update t3-sandbox'
+    [[ $cmd == sudo* ]] || { echo "$cmd, then run t3-sandbox up" >&2; exit 1; }
     echo "+ $cmd"
     bash -c "$cmd"
     # As in host/setup.sh: an upgrade that removed the running kernel's

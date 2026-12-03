@@ -21,8 +21,7 @@ key=user.t3-sandbox.version
 here=$(dirname "$0")
 cache=${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/t3-sandbox/latest-release
 
-# Whether version $1 is newer than $2. An empty $2, such as a sandbox that a
-# version before this key set up, counts as older.
+# Whether version $1 is newer than $2.
 newer() { [[ -n $1 && $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
 
 # The newest release, from where GitHub's /releases/latest page redirects:
@@ -47,7 +46,7 @@ latest() {
   fi
   mkdir -p "$(dirname "$cache")" 2>/dev/null
   v=$(fetch_latest)
-  if [[ -n $v ]]; then echo "$v" >"$cache"; else touch "$cache"; fi 2>/dev/null
+  if [[ -n $v ]]; then echo "$v" >"$cache"; else touch -d "$((ttl - 60)) minutes ago" "$cache"; fi 2>/dev/null
   if [[ -n $v ]]; then echo "$v"; elif [[ $mode != doctor ]]; then cat "$cache" 2>/dev/null; fi
 }
 
@@ -65,17 +64,19 @@ if [[ $mode == doctor ]]; then
     [[ $upgrade == *install.ps1* ]] || upgrade+=", then ${fix}t3-sandbox up"
     echo "info  t3-sandbox $latest is out; this host has $installed  ->  $upgrade"
   fi
-  if [[ -n $state ]] && newer "$installed" "$applied"; then
+  if [[ -n $state && $installed != "$applied" ]]; then
     echo "info  t3-sandbox $installed is installed, but $name was last set up by ${applied:-an older version}  ->  ${fix}t3-sandbox up"
   fi
   exit 0
 fi
 
-# release beats up: the release's Update runs up too.
+# release beats up: the release's Update runs up too. Any other version on
+# the sandbox needs up, an older or a newer one (a rollback), or none, as
+# from a version before this key.
 update=
 if newer "$latest" "$installed"; then
   update=release
-elif [[ -n $state ]] && newer "$installed" "$applied"; then
+elif [[ -n $state && $installed != "$applied" ]]; then
   update=up
 fi
 url=

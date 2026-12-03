@@ -22,6 +22,7 @@ install:
 	install -Dm644 completions/t3-sandbox.bash $(DESTDIR)$(PREFIX)/share/bash-completion/completions/t3-sandbox
 	install -Dm644 completions/t3-sandbox.fish $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/t3-sandbox.fish
 	install -Dm644 completions/_t3-sandbox $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_t3-sandbox
+	install -Dm644 -t $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps package/icons/*.svg
 
 check:
 	shellcheck bin/t3-sandbox completions/t3-sandbox.bash host/*.sh package/*.sh sandbox/*.sh test/*.sh release/*.sh windows/*.sh

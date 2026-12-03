@@ -124,6 +124,7 @@ class Tray:
         self.status = {}
         self.doctor_ok = None  # None: not run since the sandbox last changed
         self.doctor_running = False
+        self.doctor_stale = False  # the sandbox changed while doctor ran
         self.doctor_due = time.monotonic() + DOCTOR_AFTER_START
         self.seen = None  # the sandbox as the last poll found it
         self.revision = 1
@@ -181,6 +182,11 @@ class Tray:
     # Polling, all asynchronous so the menu never waits on a command.
 
     def poll(self):
+        # Uninstalled: nothing left to watch.
+        if not os.path.exists(T3_SANDBOX):
+            loop.quit()
+            return False
+
         def done(code, out):
             new = dict(line.split("=", 1) for line in out.splitlines() if "=" in line) if code == 0 else {}
             if new != self.status:
@@ -192,6 +198,7 @@ class Tray:
             seen = (new.get("state"), new.get("applied"), new.get("installed"))
             if self.seen is not None and seen != self.seen:
                 self.doctor_due = time.monotonic() + 60
+                self.doctor_stale = True
                 if self.doctor_ok is not None:
                     self.doctor_ok = None
                     self.changed()
@@ -204,9 +211,14 @@ class Tray:
 
     def run_doctor(self):
         self.doctor_running = True
+        self.doctor_stale = False
 
         def done(code, _):
             self.doctor_running = False
+            # Its verdict is on the sandbox before the change, whose own
+            # check is already due.
+            if self.doctor_stale:
+                return
             self.doctor_ok = code == 0
             self.doctor_due = time.monotonic() + (DOCTOR_EVERY if self.doctor_ok else DOCTOR_RETRY)
             self.changed()
