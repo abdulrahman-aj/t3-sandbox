@@ -33,6 +33,12 @@ except (ImportError, ValueError, AttributeError):  # AttributeError: a bare gi f
 
 T3_SANDBOX = sys.argv[1]
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The icons' folder, sent as the item's IconThemePath: hosts that read the
+# icon theme only when they start, such as quickshell, don't see icons
+# installed after that. Where nfpm.yaml installs them, or in a checkout.
+ICONS = next((d for d in (os.path.normpath(os.path.join(HERE, "../../icons/hicolor/scalable/apps")),
+                          os.path.normpath(os.path.join(HERE, "../package/icons")))
+              if os.path.isfile(os.path.join(d, "t3-sandbox.svg"))), "")
 # _status is cheap: it reads a cached release check (host/status.sh).
 STATUS_EVERY = 60
 # doctor can take about 95 seconds of retries, so it runs rarely, in the
@@ -71,6 +77,7 @@ INTERFACES = """
     <property name="Title" type="s" access="read"/>
     <property name="Status" type="s" access="read"/>
     <property name="IconName" type="s" access="read"/>
+    <property name="IconThemePath" type="s" access="read"/>
     <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
     <property name="ItemIsMenu" type="b" access="read"/>
     <property name="Menu" type="o" access="read"/>
@@ -285,6 +292,7 @@ class Tray:
             "Title": GLib.Variant("s", "t3-sandbox"),
             "Status": GLib.Variant("s", "Active"),
             "IconName": GLib.Variant("s", self.icon()),
+            "IconThemePath": GLib.Variant("s", ICONS),
             "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "t3-sandbox", "\n".join(self.lines()))),
             # Left click opens the menu too.
             "ItemIsMenu": GLib.Variant("b", True),
