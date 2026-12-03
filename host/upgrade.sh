@@ -24,10 +24,16 @@ upgrade_command() {
   fi
   # shellcheck source=/dev/null # the host's
   . /etc/os-release
-  # A copy that `make install` made, which no package owns, doesn't change
-  # with the system's packages.
+  # A checkout, or a copy that `make install` made, which no package owns,
+  # doesn't change with the system's packages. A checkout runs its own
+  # files; a copy needs installing again, to the PREFIX it went to.
   if [[ $ID != nixos ]] && ! packaged; then
-    echo 'in your t3-sandbox checkout, git pull && make install'
+    local self prefix
+    self=$(readlink -f "$0")
+    prefix=${self%/share/t3-sandbox/host/upgrade.sh}
+    if [[ $prefix == "$self" ]]; then echo 'in your t3-sandbox checkout, git pull'
+    elif [[ $prefix == "${HOME-}/.local" ]]; then echo 'in your t3-sandbox checkout, git pull && make install'
+    else echo "in your t3-sandbox checkout, git pull && make install PREFIX=$(printf %q "$prefix")"; fi
     return
   fi
   case " $ID ${ID_LIKE:-} " in
