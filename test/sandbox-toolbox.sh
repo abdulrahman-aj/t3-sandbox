@@ -70,27 +70,37 @@ lfs() (
 check git-lfs-system lfs
 check git-lfs-reinstall sudo git lfs install --system
 
-# Claude, Codex and OpenCode get the sandbox note (sandbox/AGENTS.md) on top
-# of their user's instructions. Codex and OpenCode show what they loaded without a
-# login; Claude can't, so its file must be the note.
-note=/etc/t3-sandbox/AGENTS.md
-# Not grep -q: pipefail would report the SIGPIPE it leaves codex.
-codex_note() { codex debug prompt-input | grep -F "$(head -n1 "$note")" >/dev/null; }
-check note-codex codex_note
-opencode_note() { opencode debug config | jq -e --arg n "$note" '[.. | strings] | index($n)'; }
-check note-opencode opencode_note
-check note-claude cmp /etc/claude-code/CLAUDE.md "$note"
-# The t3-sandbox skill is in every harness's skills folder (link-skills.sh),
-# and its description, which agy reads the rules from, fits the 1,024
+# Every agent is told it's in the sandbox: the note (sandbox/AGENTS.md)
+# reaches Claude, Codex and OpenCode on top of their user's instructions, and
+# the t3-sandbox skill is in every harness's skills folder (link-skills.sh).
+# The check is doctor's own (sandbox/agents-told.sh).
+told=/usr/local/share/t3-sandbox/agents-told.sh
+check agents-told bash "$told" claude,codex,opencode,agy
+# And it says so when a user's config undoes that: a developer_instructions
+# of theirs replaces Codex's note, and a skills folder linked as a whole gets
+# no skill. Each against a control that differs only in that, so a failure
+# for another reason (codex not running, say) doesn't count.
+codex_untold() {
+  local h=$tmp/codex-home
+  mkdir -p "$h" && printf 'model = "x"\n' >"$h/config.toml" && CODEX_HOME=$h bash "$told" codex || return
+  # Codex must still render the prompt, with the override in it, for the
+  # check's failure to count. Not grep -q: pipefail and SIGPIPE.
+  printf "developer_instructions = 'mine-override'\n" >>"$h/config.toml" &&
+    CODEX_HOME=$h codex debug prompt-input | grep -F mine-override >/dev/null &&
+    ! CODEX_HOME=$h bash "$told" codex
+}
+check codex-untold codex_untold
+agy_untold() {
+  local h=$tmp/linked-home
+  mkdir -p "$h/dotfiles/gemini/config/skills" && ln -s dotfiles/gemini "$h/.gemini" &&
+    HOME=$h bash /usr/local/share/t3-sandbox/link-skills.sh 2>/dev/null || return
+  HOME=$h bash "$told" agy && return 1
+  rm "$h/.gemini" && HOME=$h bash /usr/local/share/t3-sandbox/link-skills.sh 2>/dev/null && HOME=$h bash "$told" agy
+}
+check agy-untold agy_untold
+# The skill's description, which agy reads the rules from, fits the 1,024
 # characters skill specs allow.
 skills=/usr/local/share/t3-sandbox/skills
-skill_linked() {
-  local d
-  for d in ~/.claude/skills ~/.agents/skills ~/.config/opencode/skills ~/.gemini/config/skills; do
-    [[ -f $d/t3-sandbox/SKILL.md ]] || { echo "no skill in $d"; return 1; }
-  done
-}
-check skill-linked skill_linked
 skill_description() {
   local desc
   desc=$(sed -n 's/^description: //p' "$skills/t3-sandbox/SKILL.md")
