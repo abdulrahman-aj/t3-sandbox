@@ -30,9 +30,16 @@ jobs:
       # PSAvoidUsingPositionalParameters: the native-command wrappers take
       # their command line in $args. PSReviewUnusedParameter: install.ps1's
       # parameters are read inside its functions, which the rule misses.
+      # Installing it from the PowerShell Gallery took most of the lint step.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: psscriptanalyzer
+        with:
+          path: ~/Documents/WindowsPowerShell/Modules/PSScriptAnalyzer
+          key: psscriptanalyzer-1.24.0
       - name: Lint
         run: |
-          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
+          if ('${{ steps.psscriptanalyzer.outputs.cache-hit }}' -ne 'true') { Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force }
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
           $exclude = 'PSAvoidUsingWriteHost', 'PSAvoidUsingPositionalParameters', 'PSReviewUnusedParameter'
           $found = Get-ChildItem windows, test -Filter *.ps1 | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -ExcludeRule $exclude }
           $found | Format-Table -AutoSize -Wrap ScriptName, Line, RuleName, Message

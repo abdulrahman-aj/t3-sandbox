@@ -18,18 +18,22 @@ vm=t3s-test-$(tr -c 'a-z0-9\n' - <<<"${image#*:}")
 # A login shell: on NixOS, incus exec otherwise has no PATH or NIX_PATH.
 in_vm() { incus exec "$vm" -- /bin/sh -lc '"$@"' sh "$@"; }
 
-# Secure Boot off: some images (NixOS) refuse it.
+# Secure Boot off: some images (NixOS) refuse it. The VM's disks skip QEMU's
+# direct I/O and flushes (io.cache=unsafe): Incus's default sends every fsync
+# in the sandbox, of which dpkg makes thousands, through to the runner's
+# throttled disk, and package installs took minutes. Everything inside the VM
+# runs the same; only the host's power loss could corrupt this throwaway VM.
 incus init "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c security.secureboot=false \
-  -d root,size=30GiB
+  -d root,size=30GiB,io.cache=unsafe
 # KEEP=1 leaves the VM (and its btrfs volume) for debugging; delete them with
 # `incus delete --force` and `incus storage volume delete`.
 [[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"' EXIT
-# Bigger than the 20 GiB pool plus the sandbox, so an uncapped pool on it
+# Bigger than the 12 GiB pool plus the sandbox, so an uncapped pool on it
 # fails the fill test below.
 if [[ -n $btrfs ]]; then
   incus storage volume create default "$vm" --type=block size=40GiB
   [[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"; incus storage volume delete default "$vm"' EXIT
-  incus config device add "$vm" btrfs disk pool=default source="$vm"
+  incus config device add "$vm" btrfs disk pool=default source="$vm" io.cache=unsafe
 fi
 incus start "$vm"
 
@@ -90,16 +94,17 @@ else
     # What host/setup.sh made on a btrfs /var/lib until 0.1.2.
     in_vm incus storage create default btrfs source=/var/lib/incus/storage-pools/default </dev/null
   fi
-  # Twice: the second run must be a no-op that succeeds.
-  in_vm bash "$share/host/setup.sh" root 20GiB
-  in_vm bash "$share/host/setup.sh" root 20GiB
+  # Twice: the second run must be a no-op that succeeds. 12 GiB, not the
+  # default, so the fill test below writes less: it proves the cap either way.
+  in_vm bash "$share/host/setup.sh" root 12GiB
+  in_vm bash "$share/host/setup.sh" root 12GiB
 fi
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 # An agent's shell has a pipe on stdin that never closes; snapshot must not
 # wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.
 in_vm bash -c 'timeout 60 env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe < <(sleep 600 </dev/null 2>/dev/null)'
 if [[ $btrfs == btrfs-legacy ]]; then
-  echo y | in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_POOL_SIZE=20GiB t3-sandbox migrate-storage
+  echo y | in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_POOL_SIZE=12GiB t3-sandbox migrate-storage
   # The checks below need the restarted sandbox's services, Docker among them.
   # systemctl answers once systemd has created its socket.
   in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
@@ -331,6 +336,12 @@ in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop stop
 in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session|xfconfd"'
 
 echo "== stay awake"
+# Checks every second instead of 30, from a drop-in under /run (writable on
+# NixOS too), which the reboot at the end removes, so the last check runs
+# the service as installed.
+in_vm sh -c 'mkdir -p /run/systemd/system/t3-sandbox-stay-awake.service.d &&
+  printf "[Service]\nEnvironment=T3_SANDBOX_STAY_AWAKE_POLL=1\n" >/run/systemd/system/t3-sandbox-stay-awake.service.d/ci.conf &&
+  systemctl daemon-reload && systemctl restart t3-sandbox-stay-awake'
 # The service that the package (on NixOS, the module) installs holds a logind
 # idle inhibitor while the sandbox runs, without a login session: the VM has
 # none. Counted by WHO and WHAT, the first and sixth columns; fails if it
@@ -340,7 +351,7 @@ inhibitors() {
   out=$(in_vm systemd-inhibit --list --no-legend --no-pager) || return 1
   awk '$1 == "t3-sandbox" && $6 == "idle"' <<<"$out" | wc -l
 }
-# Polls: the service checks every 30 seconds.
+# Polls: the service checks every second here, and every 30 after the reboot.
 inhibitors_are() {
   for _ in $(seq 120); do
     [[ $(inhibitors) == "$1" ]] && return
@@ -370,12 +381,12 @@ timeout 300 sh -c "until incus exec $vm -- /bin/sh -lc 'getent hosts github.com'
 inhibitors_are 1
 
 echo "== disk cap"
-# Write 6 GiB and keep it only in a snapshot, then fill the sandbox until its
+# Write 3 GiB and keep it only in a snapshot, then fill the sandbox until its
 # disk is full. Since before the pool existed, the host has lost at most the
-# pool's 20 GiB, snapshots included, plus 2 GiB for Incus's image store and
+# pool's 12 GiB, snapshots included, plus 2 GiB for Incus's image store and
 # database. (Incus can't snapshot a full sandbox: it fails to write
 # backup.yaml.)
-in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M count=6144 2>/dev/null && sync'
+in_vm incus exec test-sandbox -- sh -c 'dd if=/dev/urandom of=/fill bs=1M count=3072 2>/dev/null && sync'
 in_vm incus snapshot create test-sandbox fill </dev/null
 in_vm incus exec test-sandbox -- rm /fill
 # dd stops when the disk is full.
@@ -386,8 +397,8 @@ left=$(in_vm incus exec test-sandbox -- df -B1 --output=avail / | tail -1)
 after=$(host_free)
 lost=$((before - after))
 echo "the host lost $((lost >> 20)) MiB to a full sandbox and its snapshots"
-((lost <= 22 << 30)) || { echo "more than the 20 GiB pool" >&2; exit 1; }
-# Also when the sandbox filled the host before reaching 20 GiB.
+((lost <= 14 << 30)) || { echo "more than the 12 GiB pool" >&2; exit 1; }
+# Also when the sandbox filled the host before reaching 12 GiB.
 ((after >= 1 << 30)) || { echo "the host has $((after >> 20)) MiB left" >&2; exit 1; }
 # Uninstall needs the sandbox gone; destroy would also log out of a tailnet
 # this one never joined.
