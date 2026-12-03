@@ -97,8 +97,9 @@ Each run:
 3. **Take the per-sandbox lock** that `up` also takes, so a manual `up` and the job never overlap. It's a file in
    `/run/t3-sandbox`, a directory that the package's tmpfiles.d entry (and the NixOS module) creates as `2770
    root:incus-admin`. `/run/lock` won't do: it's `0755 root:root` on Arch, Fedora and NixOS, and where it's sticky,
-   `fs.protected_regular` stops root from opening a lock file the user created. `up` opens the file with umask 007,
-   so the job and the user share it. A `make install` has no such directory and no job, so `up` takes no lock
+   `fs.protected_regular` stops root from opening a lock file the user created. Whichever of `up` and the job
+   creates the file does it with umask 007, so the other can open it too. `up` takes the lock through `as_incus`,
+   since a first `up` has the group only there. A `make install` has no such directory and no job, so `up` takes no lock
    there. Inside the sandbox, provisioning and the sandbox's nightly update take one shared lock. So `up`, this
    job, `t3-sandbox update` and the 04:00 run wait for each other, which also covers a boot after a missed night,
    when both timers fire together. Today a manual `up` can already race the 04:00 run, and this lock fixes that too.
@@ -141,7 +142,7 @@ off for that version alone without applying it.
 
 `doctor` gains one line. Its state comes from the keys, not from the job clearing them. An `apply` error for a
 version the sandbox has since reached is ignored, so a successful manual `up` clears the failure. A `distro` error
-shows until a night upgrades the distro cleanly. Fixes carry the
+shows until a run upgrades the distro cleanly: the next night, or one started by hand with doctor's fix. Fixes carry the
 `${fix}` prefix (`T3_SANDBOX_NAME=…`), like doctor's other fixes.
 
 | State | Line |
@@ -151,7 +152,7 @@ shows until a night upgrades the distro cleanly. Fixes carry the
 | On, waiting for tonight or for the sandbox to run | `info  Auto-update applies 0.2.2 tonight` |
 | On, the last try at the installed version failed | `FAIL  Auto-update couldn't apply 0.2.2 on 2026-12-05: <reason>  ->  t3-sandbox up` |
 | On, the installed version is skipped | `info  Auto-update skips 0.2.2, which you rolled back  ->  t3-sandbox up applies it` |
-| On Windows, the last distro upgrade failed | `FAIL  Auto-update couldn't upgrade the distro on 2026-12-05: <reason>  ->  run the install command again` |
+| On Windows, the last distro upgrade failed | `FAIL  Auto-update couldn't upgrade the distro on 2026-12-05: <reason>  ->  sudo systemctl start t3-sandbox-auto-update.service` |
 | On, the timer is installed but not enabled | `FAIL  Auto-update is on, but its timer isn't enabled  ->  sudo systemctl enable --now t3-sandbox-auto-update.timer` |
 | On, no timer is installed (`make install`, or NixOS without the module) | `FAIL  Auto-update is on, but nothing runs it  ->  install t3-sandbox's package or NixOS module, or set T3_SANDBOX_AUTO_UPDATE=0` |
 
