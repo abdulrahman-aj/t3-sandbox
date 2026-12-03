@@ -263,9 +263,12 @@ function Install-Distro {
   }
 }
 
-# The tray icon (tray.ps1) starts at each logon of this user.
+# The tray icon (tray.ps1) starts at each logon of this user. CreateSubKey
+# opens the Run key, or creates it in a profile that has none yet.
 function Register-Tray {
-  Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 't3-sandbox-tray' -Value "conhost.exe $trayArgs"
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+  $key.SetValue('t3-sandbox-tray', "conhost.exe $trayArgs")
+  $key.Close()
 }
 
 # Restarts the tray icon, so it runs the files just copied. Only from a
