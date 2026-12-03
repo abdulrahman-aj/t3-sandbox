@@ -7,6 +7,6 @@
   t3-sandbox = {
     enable = true;
     user = "root";
-    poolSize = "20GiB";
+    poolSize = "12GiB";
   };
 }

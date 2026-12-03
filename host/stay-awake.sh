@@ -21,7 +21,9 @@ key=user.t3-sandbox.stay-awake
 # Polled, not event-driven: a stopped sandbox frees the host within this
 # many seconds, a started one holds it as soon, and both are far below any
 # idle-sleep timer. Polling also survives Incus restarting.
-every=30
+# T3_SANDBOX_STAY_AWAKE_POLL is for the CI test (test/host-setup.sh), which
+# would otherwise spend minutes waiting on this interval.
+every=${T3_SANDBOX_STAY_AWAKE_POLL:-30}
 
 # Whether a sandbox that wants this is running. awk reads all input, so no
 # SIGPIPE; a failed query reads as no.
