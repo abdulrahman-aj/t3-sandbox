@@ -98,6 +98,16 @@ from T3, as the lines above the link remind you:
   `opencode auth login 'OpenCode Go'`. T3's settings offer Codex only through "Continue with ChatGPT", which swaps
   the sandbox's Codex for one T3 downloads and manages.
 
+To let your laptop's agents start threads and subagents in the sandbox, link it as an environment too. Turn on Settings → Labs → Linked environments in the laptop's T3 (`up` turns it on in the sandbox), run
+`t3-sandbox pair` for a fresh link, and on the laptop run:
+
+```sh
+t3 environment link https://<sandbox>.<tailnet>.ts.net --pairing-code <code> --access full-access
+```
+
+The address and code are the link's two halves: the code is what follows `#token=`. Linking lets the laptop in; the
+sandbox still can't reach the laptop.
+
 Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
 would sign one machine out. The OpenCode Go key is a fixed API key, so `up` copies this host's into the sandbox if
 this host has one.

@@ -73,5 +73,28 @@ if jq -e '.service.installed == false' <<<"$status" >/dev/null; then
   t3 service install
 fi
 
+# Lets the user's other machines link this sandbox as an environment, so
+# their agents can send work here, which is what the sandbox is for. T3 keeps
+# it behind Settings → Labs → Linked environments and has no command for it,
+# so it goes into T3's settings file, which T3 reads live. Linking only lets
+# those machines in; the sandbox still can't reach them (tailnet policy).
+# Every run, as `t3 up` resets LAN and Connect: T3 saves "off" by leaving the
+# key out, so an unset key can't tell a user's choice from no choice.
+settings=~/.t3/userdata/settings.json
+mkdir -p "${settings%/*}"
+# 0600, as T3 creates it.
+[[ -e $settings ]] || (umask 077 && : >"$settings")
+# As T3 writes it: a new file beside the one a link points to, with its mode,
+# then renamed, so a full disk leaves the old file whole. An empty file reads
+# as {}; anything but one JSON object stops here rather than being replaced.
+real=$(readlink -f "$settings")
+new=$(jq -s 'if length == 0 then {}
+  elif length == 1 and (.[0] | type) == "object" then .[0]
+  else error("not one JSON object") end | .linkedEnvironmentsEnabled = true' "$real")
+tmp=$(mktemp -p "${real%/*}")
+# The mode after the write, so a read-only file can still be replaced.
+{ printf '%s\n' "$new" >"$tmp" && chmod --reference="$real" "$tmp" && mv "$tmp" "$real"; } ||
+  { rm -f "$tmp"; exit 1; }
+
 # The sandbox's skills, in every harness (link-skills.sh says why).
 bash "$dir/link-skills.sh"
