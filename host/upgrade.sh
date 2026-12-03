@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Upgrade this host's packages, t3-sandbox among them, then apply the new
+# version with `t3-sandbox up`. The Linux tray's Update runs it in a terminal,
+# where the package manager can ask for sudo.
+#
+# Usage: upgrade.sh command          (print the upgrade, for doctor's fix)
+#        upgrade.sh run T3_SANDBOX   (upgrade, then run T3_SANDBOX up)
+set -euo pipefail
+
+# The whole system, not t3-sandbox alone: Arch supports no partial upgrades,
+# and it's what each distro's users run anyway. WSL and NixOS have no tray,
+# so only doctor shows theirs.
+upgrade_command() {
+  if [[ $(uname -r) == *[Mm]icrosoft* ]]; then
+    echo 'in PowerShell, irm https://abdulrahman-aj.github.io/t3-sandbox/install.ps1 | iex'
+    return
+  fi
+  # shellcheck source=/dev/null # the host's
+  . /etc/os-release
+  case " $ID ${ID_LIKE:-} " in
+    *" arch "*) echo 'sudo pacman -Syu' ;;
+    *" debian "* | *" ubuntu "*) echo 'sudo apt update && sudo apt upgrade' ;;
+    *" fedora "*) echo 'sudo dnf upgrade' ;;
+    *" nixos "*) echo 'update the t3-sandbox flake input and rebuild' ;;
+    *) return 1 ;;
+  esac
+}
+
+case ${1-} in
+  command) upgrade_command ;;
+  run)
+    t3_sandbox=${2:?usage: upgrade.sh run T3_SANDBOX}
+    cmd=$(upgrade_command) && [[ $cmd == sudo* ]] ||
+      { echo "this host has no upgrade command; update t3-sandbox, then run t3-sandbox up" >&2; exit 1; }
+    echo "+ $cmd"
+    bash -c "$cmd"
+    # As in host/setup.sh: an upgrade that removed the running kernel's
+    # modules (Arch does) leaves Incus unable to load them, so up would fail.
+    if [[ ! -d /usr/lib/modules/$(uname -r) ]]; then
+      echo "The upgrade brought a new kernel: reboot, then run t3-sandbox up (or click Update)." >&2
+      exit 1
+    fi
+    echo "+ t3-sandbox up"
+    "$t3_sandbox" up
+    ;;
+  *)
+    echo "usage: upgrade.sh command | run T3_SANDBOX" >&2
+    exit 2
+    ;;
+esac

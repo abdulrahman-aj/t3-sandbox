@@ -4,8 +4,9 @@
 # one, or run `t3-sandbox snapshot` first.
 set -euo pipefail
 
-name=${1:?usage: update.sh NAME AGENTS}
-agents=${2:?usage: update.sh NAME AGENTS}
+name=${1:?usage: update.sh NAME AGENTS VERSION}
+agents=${2:?usage: update.sh NAME AGENTS VERSION}
+version=${3:?usage: update.sh NAME AGENTS VERSION}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
 # Through the nightly unit, so this can't run alongside a nightly run: if one
@@ -14,4 +15,4 @@ if ! incus exec "$name" -- systemctl start t3-sandbox-update.service; then
   incus exec "$name" -- journalctl -u t3-sandbox-update -n 30 --no-pager
   exit 1
 fi
-bash "$repo/host/doctor.sh" "$name" "$agents"
+bash "$repo/host/doctor.sh" "$name" "$agents" "$version"

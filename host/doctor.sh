@@ -3,8 +3,9 @@
 # Prints every check with a fix for each failure; exits 1 if any failed.
 set -uo pipefail # no -e: a failed check must not hide the ones after it
 
-name=${1:?usage: doctor.sh NAME AGENTS}
-agents=${2:?usage: doctor.sh NAME AGENTS}
+name=${1:?usage: doctor.sh NAME AGENTS VERSION}
+agents=${2:?usage: doctor.sh NAME AGENTS VERSION}
+version=${3:?usage: doctor.sh NAME AGENTS VERSION}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 # Under the agent's user manager, as T3 and its agents run: unlike a fresh
 # login, it keeps the groups it started with.
@@ -24,6 +25,10 @@ check() {
     failed=1
   fi
 }
+
+# For information, never a failure: a newer release, or one installed and
+# not yet applied. First, since it holds for a stopped sandbox too.
+bash "$(dirname "$0")/status.sh" "$name" "$version" doctor
 
 state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { print $2 }')
 if [[ $state != RUNNING ]]; then
@@ -48,12 +53,20 @@ case $? in
 esac
 check "T3 service is running" "${fix}t3-sandbox up" \
   as_agent 'systemctl --user is-active --quiet t3code.service'
-# Fetched from this host over the tailnet: the same path a linked T3 takes.
-# Retries because Serve answers 502 while T3 is still starting, as it is right
-# after `t3-sandbox update` or `t3-sandbox up` restarts it.
+# Fetched over the tailnet: the same path a linked T3 takes. Retries because
+# Serve answers 502 while T3 is still starting, as it is right after
+# `t3-sandbox update` or `t3-sandbox up` restarts it.
 dns=$(as_agent 'tailscale status --json | jq -r .Self.DNSName' 2>/dev/null)
 url=https://${dns%.}/
-check "T3 answers at $url" "${fix}t3-sandbox up" curl -fsS -o /dev/null --max-time 5 --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 "$url"
+fetch=(curl -fsS -o /dev/null --max-time 5 --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 "$url")
+if tailscale status >/dev/null 2>&1; then
+  check "T3 answers at $url" "${fix}t3-sandbox up" "${fetch[@]}"
+else
+  # From inside the sandbox instead, which shows T3 and Serve work, but not
+  # that your devices may connect.
+  check "T3 answers at $url from inside $name" "${fix}t3-sandbox up" as_agent "$(printf '%q ' "${fetch[@]}")"
+  echo "info  This host isn't on the tailnet, so doctor couldn't check that your devices reach $url"
+fi
 # Two days, so one missed night (host off) doesn't fail it.
 check "Updated in the last two days" "${fix}t3-sandbox update" \
   incus exec "$name" -- sh -c 'find /var/lib/t3-sandbox-updated -mmin -2880 2>/dev/null | grep -q .'
@@ -81,7 +94,13 @@ inhibited() {
   return 1
 }
 if [[ ${T3_SANDBOX_STAY_AWAKE:-} != 0 ]]; then
-  check "The host doesn't sleep when idle" "${fix}t3-sandbox up, then systemctl status t3-sandbox-stay-awake" inhibited
+  # On WSL, logind's inhibitor can't keep Windows awake; the Windows task
+  # does, and the distro can't see it (docs/windows.md).
+  if [[ $(uname -r) == *[Mm]icrosoft* ]]; then
+    echo "info  On Windows, the t3-sandbox task keeps the PC awake, which doctor can't see from WSL  ->  powercfg /requests in Windows"
+  else
+    check "The host doesn't sleep when idle" "${fix}t3-sandbox up, then systemctl status t3-sandbox-stay-awake" inhibited
+  fi
 fi
 check "GitHub is signed in" "${fix}t3-sandbox up" as_agent 'gh auth status'
 # Each agent is still told it's in the sandbox (agents-told.sh says why).

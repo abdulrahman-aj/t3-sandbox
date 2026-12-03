@@ -1,7 +1,8 @@
 # `t3-sandbox uninstall-windows`: undoes install.ps1. Destroys the sandbox
 # first, so it logs out of Tailscale, then removes the distro and its disk,
-# the scheduled tasks and the t3-sandbox command. WSL, Virtual Machine
-# Platform and .wslconfig stay, since other WSL use may need them.
+# the scheduled tasks, the tray icon and the t3-sandbox command. WSL,
+# Virtual Machine Platform and .wslconfig stay, since other WSL use may need
+# them.
 [CmdletBinding()]
 param(
   # Don't ask first. For CI.
@@ -53,6 +54,10 @@ foreach ($task in 't3-sandbox', 't3-sandbox-resume') {
   }
 }
 
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 't3-sandbox-tray' -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like "*$dir\tray.ps1*" } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
 $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
 $bin = Join-Path $dir 'bin'
@@ -61,7 +66,7 @@ if (($path -split ';') -contains $bin) {
 }
 Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
 
-Write-Host "Removed the sandbox, the $distro distro, its tasks and the t3-sandbox command."
+Write-Host "Removed the sandbox, the $distro distro, its tasks, the tray icon and the t3-sandbox command."
 Write-Host "Setup also set these in $env:USERPROFILE\.wslconfig, which apply to every distro:"
 Write-Host '  [wsl2] memory, nestedVirtualization=true, vmIdleTimeout=-1'
 Write-Host '  [general] instanceIdleTimeout=-1'

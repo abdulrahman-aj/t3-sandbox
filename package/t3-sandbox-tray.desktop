@@ -1,0 +1,10 @@
+# XDG autostart for the tray icon (host/tray.py). It exits by itself where
+# there's no tray to show it in or PyGObject is missing.
+[Desktop Entry]
+Type=Application
+Name=t3-sandbox tray
+Comment=Shows whether the sandbox runs and whether t3-sandbox has an update
+Exec=t3-sandbox tray
+Icon=t3-sandbox
+NoDisplay=true
+X-GNOME-Autostart-Delay=10

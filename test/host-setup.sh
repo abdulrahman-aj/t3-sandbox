@@ -62,16 +62,31 @@ if [[ $image == *nixos* ]]; then
   # shellcheck disable=SC2016 # expanded in the VM
   share=$(in_vm sh -c 'readlink -f "$(command -v t3-sandbox)"' | sed 's|/bin/[^/]*$|/share/t3-sandbox|')
 else
+  # Installed, then reinstalled, which each package manager runs as an
+  # upgrade.
   case $image in
-    *debian* | *ubuntu*) in_vm sh -c 'apt-get update && apt-get install -y /root/t3-sandbox/packages/*.deb' ;;
-    *fedora*) in_vm sh -c 'dnf install -y /root/t3-sandbox/packages/*.rpm' ;;
+    *debian* | *ubuntu*)
+      install='apt-get update && apt-get install -y /root/t3-sandbox/packages/*.deb'
+      reinstall='apt-get install -y --reinstall /root/t3-sandbox/packages/*.deb' ;;
+    *fedora*)
+      install='dnf install -y /root/t3-sandbox/packages/*.rpm'
+      reinstall='dnf reinstall -y /root/t3-sandbox/packages/*.rpm' ;;
     *arch*)
       # The image's kernel.org mirrors stall at times; Arch's geo mirror first.
       # shellcheck disable=SC2016 # pacman's variables
       in_vm sh -c 'printf "Server = %s\n" "https://geo.mirror.pkgbuild.com/\$repo/os/\$arch" | cat - /etc/pacman.d/mirrorlist >/tmp/m && mv /tmp/m /etc/pacman.d/mirrorlist'
-      in_vm sh -c 'pacman -Syu --noconfirm && pacman -U --noconfirm /root/t3-sandbox/packages/*.pkg.tar.zst' ;;
+      install='pacman -Syu --noconfirm && pacman -U --noconfirm /root/t3-sandbox/packages/*.pkg.tar.zst'
+      reinstall='pacman -U --noconfirm /root/t3-sandbox/packages/*.pkg.tar.zst' ;;
     *) echo "no package for $image" >&2; exit 1 ;;
   esac
+  # The package says to run up after an upgrade, for hosts without a tray,
+  # but not after the first install.
+  out=$(in_vm sh -c "$install" 2>&1) || { echo "$out"; exit 1; }
+  echo "$out"
+  [[ $out != *"run t3-sandbox up"* ]] || { echo "the first install said to run up" >&2; exit 1; }
+  out=$(in_vm sh -c "$reinstall" 2>&1) || { echo "$out"; exit 1; }
+  echo "$out"
+  [[ $out == *"run t3-sandbox up"* ]] || { echo "the upgrade didn't say to run up" >&2; exit 1; }
   if [[ -n $btrfs ]]; then
     # After the install, which brings btrfs-progs, and with Incus stopped:
     # some distros start it on install. Copied, then mounted by the reboot
@@ -170,12 +185,44 @@ in_vm incus exec test-sandbox -- rm /home/agent/.local/bin/tailscale
 [[ $link =~ ^https://test-sandbox\.example\.ts\.net/pair#token=[^[:space:]]+$ ]] ||
   { echo "expected one pairing link, got: $link" >&2; exit 1; }
 # A bad agent name on any line of T3_SANDBOX_AGENTS stops `up` before it
-# changes anything.
+# changes anything, the applied version included.
+in_vm incus config set test-sandbox user.t3-sandbox.version=0.0.1
 if out=$(in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_AGENTS=$'claude\nnope' timeout 60 t3-sandbox up 2>&1 </dev/null); then
   echo "up accepted T3_SANDBOX_AGENTS with a bad name on its second line" >&2
   exit 1
 fi
 [[ $out == *T3_SANDBOX_AGENTS* ]] || { echo "up failed for another reason: $out" >&2; exit 1; }
+[[ $(in_vm incus config get test-sandbox user.t3-sandbox.version) == 0.0.1 ]] ||
+  { echo "a failed up recorded its version as applied" >&2; exit 1; }
+
+echo "== update checks"
+# What the trays show (t3-sandbox _status) and doctor's info lines, for an
+# installed version given as $2, with the cache in $1. A proxy that refuses
+# stands in for GitHub being unreachable.
+unreachable=(HTTPS_PROXY=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1)
+status() { in_vm env XDG_CACHE_HOME="/tmp/cache-$1" "${@:3}" bash "$share/host/status.sh" test-sandbox "$2"; }
+update() { status "$@" | sed -n 's/^update=//p'; }
+doctor_infos() { in_vm env XDG_CACHE_HOME=/tmp/cache-doctor "${@:2}" bash "$share/host/status.sh" test-sandbox "$1" doctor | grep -c '^info '; }
+expect() { [[ $2 == "$3" ]] || { echo "FAIL $1: got '$2', expected '$3'" >&2; exit 1; }; }
+in_vm incus config set test-sandbox user.t3-sandbox.version=999.9.0
+# Newer than any release, so only the applied version decides. 999.10 sorts
+# after 999.9 as versions, not as text.
+expect "installed but not applied" "$(update a 999.10.0)" up
+expect "installed and applied" "$(update a 999.9.0)" ''
+expect "doctor, installed but not applied" "$(doctor_infos 999.10.0)" 1
+expect "doctor, nothing to do" "$(doctor_infos 999.9.0)" 0
+# GitHub's latest release is newer than 0.0.1.
+expect "a newer release" "$(update b 0.0.1)" release
+[[ -n $(status b 0.0.1 | sed -n 's/^latest=//p') ]] || { echo "FAIL no latest release" >&2; exit 1; }
+# The trays reuse the answer, even while GitHub is unreachable.
+expect "a newer release, cached" "$(update b 0.0.1 "${unreachable[@]}")" release
+expect "an unreachable GitHub" "$(update c 0.0.1 "${unreachable[@]}")" ''
+in_vm incus config set test-sandbox user.t3-sandbox.version=0.0.0
+expect "doctor, a newer release and one not applied" "$(doctor_infos 0.0.1)" 2
+expect "doctor, an unreachable GitHub" "$(doctor_infos 0.0.1 "${unreachable[@]}")" 1
+# doctor shows the lines first, even for a sandbox that doesn't exist.
+out=$(in_vm bash "$share/host/doctor.sh" no-sandbox claude 0.0.1 2>&1) && { echo "doctor passed with no sandbox" >&2; exit 1; }
+[[ $out == info* && $out == *FAIL* ]] || { echo "FAIL doctor with no sandbox printed: $out" >&2; exit 1; }
 # T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.

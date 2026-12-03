@@ -31,14 +31,16 @@ The current WSL kernel (6.18) builds in or ships as modules what the sandbox nee
 vhost-vsock (as a module), btrfs, nftables and bridges
 ([config-wsl](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.y/arch/x86/configs/config-wsl)).
 
-The Linux scripts need a few changes for a host that isn't on the tailnet itself:
+The Linux scripts needed a few changes for a host that isn't on the tailnet itself:
 
 - `doctor` checks T3 with `curl` to the sandbox's tailnet address from the host. The WSL distro has no Tailscale, and
-  T3 and Tailscale Serve listen only inside the container, so on a host off the tailnet the check must run `curl`
-  inside the sandbox instead. The spike confirmed both halves: with Windows' Tailscale off, the host's `curl` fails,
-  and the same URL fetched inside the sandbox answers.
+  T3 and Tailscale Serve listen only inside the container, so on a host off the tailnet the check runs `curl`
+  inside the sandbox instead, and an `info` line says that it couldn't check from your devices. The spike confirmed
+  both halves: with Windows' Tailscale off, the host's `curl` fails, and the same URL fetched inside the sandbox
+  answers.
 - `doctor` checks that the stay-awake service holds a logind idle inhibitor. In the distro that inhibitor can't keep
-  Windows awake, so on WSL the check must look for the Windows start-at-boot task instead.
+  Windows awake, and the distro can't see the Windows start-at-boot task, so on WSL doctor prints an `info` line
+  pointing to `powercfg /requests` instead.
 - `connect.sh` copies the host's Git identity and `gh` token into the sandbox. A fresh distro has neither, so the
   installer seeds them (below).
 - `T3_SANDBOX_VMS` and `T3_SANDBOX_NAME` must live in the distro's `~/.config/t3-sandbox/config`, not just the
@@ -91,6 +93,7 @@ disk on another drive, pass `-Location`:
 | Type a Git name and email if neither Windows nor the distro has them, since `up` refuses to give the sandbox an empty identity | **user**, only if needed |
 | Sign in to GitHub with `gh auth login` and a device code if the distro isn't signed in and Windows had no token, or one that the distro's `gh` refused (such as a `GH_TOKEN` without `read:org`) | **user**, only if needed |
 | Put `t3-sandbox.cmd` on the user's PATH. It handles `uninstall-windows` itself and forwards everything else to `wsl.exe -d t3-sandbox --exec t3-sandbox %*` | script |
+| Start the tray icon (`windows/tray.ps1`) at each logon, from the user's `Run` registry key, and restart it after setup. It runs under `conhost.exe --headless`, so no console window shows even when Windows Terminal is the default console | script |
 | Register the start-at-boot task and start it (see below) | script |
 | Run `t3-sandbox up` | script |
 | Sign in to Tailscale, then the agent providers, as on Linux | **user** |
@@ -100,7 +103,15 @@ The name differs from the Linux sandbox's on purpose: both boots usually share a
 
 The PowerShell `t3-sandbox` command makes `t3-sandbox shell`, `limits`, `doctor`, `pair` and `snapshot` work as on
 Linux. `t3-sandbox uninstall-windows` runs `t3-sandbox destroy` first, so the sandbox logs out of Tailscale, then
-unregisters the distro, removes the task and the command, and lists the `.wslconfig` settings it added.
+unregisters the distro, removes the task, the tray icon and the command, and lists the `.wslconfig` settings it
+added.
+
+The tray icon runs in the user's session, since the boot task runs in session 0, where no icon can show. It asks
+`t3-sandbox _status` in the distro, only while the distro runs, so it never restarts a distro that `wsl --shutdown`
+stopped. Its Update reruns the newest `install.ps1` from Pages with `-Update`. When the Windows side needs nothing
+new (WSL is current, the boot task exists and `keep-running.ps1` didn't change), that upgrades the distro's package
+and runs `t3-sandbox up` without asking for administrator approval or restarting the boot task. Otherwise it runs the
+full setup, with its one prompt.
 
 The task and the command come before `up`, so a failed `up` leaves a machine where `t3-sandbox up` in a new
 terminal picks up where it stopped.
@@ -283,7 +294,8 @@ there. So:
   PSScriptAnalyzer, run the installer with `-SetupOnly`, check the distro, run it again and check that the second
   run changes nothing. Then it checks that the tasks run on battery, that a run interrupted while it changes
   `wsl.conf` still restarts the distro when retried, and that a config without a final newline keeps its last line.
-  Last, it starts the boot task, checks `powercfg /requests` and uninstalls. `-SetupOnly` skips the sign-ins and
+  It also runs the tray's `-Update` path, which must change nothing, and starts the tray icon, which must keep
+  running without logging an error. Last, it starts the boot task, checks `powercfg /requests` and uninstalls. `-SetupOnly` skips the sign-ins and
   `t3-sandbox up`, which needs a Tailscale login.
 - A self-hosted runner on a real Windows 11 machine for the VM path and reboots, triggered by hand.
 - The Linux side keeps its existing tests, plus a test for `doctor` on a host without Tailscale.
@@ -362,8 +374,6 @@ The spike ran on 2026-12-02 on a Windows 11 machine with an AMD Ryzen 7 9700X, W
 
 Known gaps the spike found, to fix before Windows ships:
 
-- `doctor` checks T3 from the host, which fails on WSL, and stay-awake through logind, which can pass on WSL without
-  keeping Windows awake (see [Architecture](#architecture)).
 - After the sandbox restarts, its agent user can't open `/dev/kvm` or `/dev/vhost-vsock`, on Linux hosts too. A
   separate fix is in progress.
 
