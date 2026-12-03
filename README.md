@@ -59,7 +59,7 @@ irm https://abdulrahman-aj.github.io/t3-sandbox/install.ps1 | iex
 
 It needs at least 16 GiB of RAM and virtualization turned on in the firmware. It asks for one Windows (UAC)
 approval and sets up WSL, a Debian distro named `t3-sandbox` that runs the Debian package, a task that starts the
-sandbox at boot before anyone logs in, and a `t3-sandbox` command for PowerShell. On a PC that never ran WSL,
+sandbox at boot before anyone logs in, a [tray icon](#tray-icon) and a `t3-sandbox` command for PowerShell. On a PC that never ran WSL,
 turning on Virtual Machine Platform needs one restart, after which setup continues by itself when you log back in.
 It then copies your Git identity and GitHub login from Windows, or asks for them, and runs `t3-sandbox up`. The
 sandbox is separate from one on the PC's Linux boot, and is named `<computer>-win-sandbox`. Running the command
@@ -163,8 +163,9 @@ stopped.
 | Command | Does |
 | --- | --- |
 | `t3-sandbox shell` | Shell as the `agent` user |
-| `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox is tagged and opens no SSH or HTTPS connection to your other tailnet devices (a smoke check), that it updated in the last two days and that each agent is still told it's in the sandbox (the note and the `t3-sandbox` skill, which your agent-config can undo), with a fix for each failure. It also says which agents are signed in, as T3 last saw (OpenCode Go: whether its key is there), which never counts as a failure |
+| `t3-sandbox doctor` | Check that the sandbox and T3 work, the sandbox is tagged and opens no SSH or HTTPS connection to your other tailnet devices (a smoke check), that it updated in the last two days and that each agent is still told it's in the sandbox (the note and the `t3-sandbox` skill, which your agent-config can undo), with a fix for each failure. It also says which agents are signed in, as T3 last saw (OpenCode Go: whether its key is there), and whether t3-sandbox has an update, neither of which counts as a failure |
 | `t3-sandbox pair` | Print a fresh pairing link |
+| `t3-sandbox tray` | Show the [tray icon](#tray-icon), which your desktop starts at login |
 | `t3-sandbox desktop` | Start the sandbox's desktop and print its address (see [Desktop](#desktop)) |
 | `t3-sandbox desktop stop` | Stop the desktop |
 | `t3-sandbox update` | Update now instead of waiting for tonight, then run `doctor`. Take a snapshot first for a fresh rollback point |
@@ -187,6 +188,35 @@ including the ones you take, is deleted after two weeks. Snapshots are copy-on-w
 since, and that counts toward the storage limit. A full sandbox can't be snapshotted, because Incus writes each
 snapshot's config into the sandbox's disk. If it runs out of space, `t3-sandbox restore` lists the snapshots and
 `incus snapshot delete <sandbox> <snapshot>` frees what one holds.
+
+### Tray icon
+
+On a desktop, a tray icon shows whether the sandbox runs, whether t3-sandbox has an update and whether
+`t3-sandbox doctor` found a problem. An update is a newer release on GitHub, which it checks for every 6 hours, or
+an installed version that `t3-sandbox up` hasn't applied yet; `up` records the version it applied on the sandbox
+when it succeeds. Doctor runs in the background every 6 hours, 30 minutes after a failure, and after the sandbox
+starts, stops or changes version. The icon is a "T3" tile with a badge: green while the sandbox runs, blue for
+an update and red for a problem. While the sandbox is stopped, the tile is grey, with no badge. The menu:
+
+- **Open T3** opens the sandbox's HTTPS address, or says why it can't, such as Tailscale being off on this computer.
+- **Update**, shown only when there is one, opens a terminal. On Linux it runs the distro's full upgrade
+  (`sudo apt update && sudo apt upgrade`, `sudo dnf upgrade` or `sudo pacman -Syu`), then `t3-sandbox up`; if the
+  upgrade brought a new kernel, it asks you to reboot first instead. On Windows it reruns the install command,
+  which asks for no Windows approval when only the package changed. When only `up` is pending, it runs just that.
+- **Doctor** runs `t3-sandbox doctor` in a terminal.
+- **Pair a device** copies a fresh pairing link to the clipboard.
+
+On Linux, the icon is a StatusNotifierItem, which KDE Plasma, Cinnamon, XFCE, MATE, Budgie, COSMIC and Ubuntu's
+GNOME show; plain GNOME needs the AppIndicator extension. It needs PyGObject, which the package only suggests so
+that servers don't get it: install `python3-gi` (Debian, Ubuntu), `python3-gobject-base` (Fedora) or
+`python-gobject` (Arch) if your desktop lacks it. Copying uses `wl-copy`, KDE's Klipper, `xclip` or `xsel`,
+whichever works first. The desktop starts it at login from `/etc/xdg/autostart/t3-sandbox-tray.desktop`, and
+`t3-sandbox tray` starts it now. To turn it off, copy that file to `~/.config/autostart/` and add `Hidden=true`.
+On Windows, setup starts it at each logon. Windows 11 would hide the icon under the taskbar's ^ menu, so the tray
+moves it onto the taskbar the first time it shows. If you hide it again, it stays hidden. NixOS has no tray yet.
+
+Without a tray, `t3-sandbox doctor` prints the same updates as `info` lines, and the package says to run
+`t3-sandbox up` after each upgrade.
 
 ### Staying awake
 

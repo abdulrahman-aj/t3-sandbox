@@ -61,6 +61,11 @@ if ($before -ne $after) {
 }
 Assert ($before -eq $after) 'a second run changes nothing'
 
+# The tray's Update, with nothing new on the Windows side: it upgrades the
+# distro's package only, which changes nothing here either.
+Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\windows\install.ps1" -SetupOnly -Update
+Assert ($before -eq (Get-State)) 'an update with nothing new changes nothing'
+
 # Task Scheduler's default skips a task on battery; both tasks share settings.
 $settings = ([xml](Export-ScheduledTask -TaskName 't3-sandbox')).Task.Settings
 Assert ($settings.DisallowStartIfOnBatteries -eq 'false' -and $settings.StopIfGoingOnBatteries -eq 'false') 'the tasks run on battery'
@@ -104,7 +109,20 @@ Assert ((Get-ScheduledTask -TaskName 't3-sandbox').State -eq 'Running') 'the boo
 Assert ($system -match 'powershell') 'the boot task keeps the PC awake'
 Assert ($taskLog -match 'restarted tailscaled') 'a boot task started while the distro runs tries to restart tailscaled (the runner has no sandbox, so only the attempt shows)'
 
+# The tray icon starts at logon from the Run key. Started the same way, it
+# keeps running and polling the distro without logging an error.
+function Get-Tray { Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like '*tray.ps1*' } }
+$run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'t3-sandbox-tray'
+Assert ($run -like "conhost.exe *$dir\tray.ps1*") 'setup starts the tray icon at logon'
+Start-Process conhost.exe -ArgumentList ($run -replace '^conhost\.exe ', '')
+Start-Sleep -Seconds 30
+Get-Content "$dir\tray.log" -ErrorAction SilentlyContinue
+Assert (Get-Tray) 'the tray icon keeps running'
+Assert (-not (Test-Path "$dir\tray.log")) 'the tray icon logs no errors'
+
 Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\uninstall.ps1" -Yes
+Assert (-not (Get-Tray)) 'uninstall stops the tray icon'
+Assert ($null -eq (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'t3-sandbox-tray') 'uninstall removes the tray icon from logon'
 Assert (-not (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue)) 'uninstall removes the task'
 Assert (-not ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' -contains "$dir\bin")) 'uninstall removes the command from PATH'
 Assert (-not (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |

@@ -8,14 +8,19 @@ description: Isolated Incus sandbox for a T3 Code server
 homepage: https://github.com/abdulrahman-aj/t3-sandbox
 license: MIT
 # Incus and the host tools the scripts call; `t3-sandbox up` configures Incus.
+# The tray icon's PyGObject only as a suggestion, which no package manager
+# installs by default, so headless hosts get nothing for it.
 overrides:
   # incus-base skips the QEMU and GUI libraries that incus pulls in for VMs.
   deb:
     depends: [incus-base, btrfs-progs, curl, gh, git, sudo]
+    suggests: [python3-gi]
   rpm:
     depends: [incus, btrfs-progs, curl, gh, git, sudo]
+    suggests: [python3-gobject-base]
   archlinux:
     depends: [incus, btrfs-progs, curl, github-cli, git, sudo]
+    suggests: [python-gobject]
 contents:
   - src: bin/t3-sandbox
     dst: /usr/bin/t3-sandbox
@@ -42,6 +47,13 @@ contents:
     dst: /usr/share/licenses/t3-sandbox/LICENSE
   - src: package/t3-sandbox-stay-awake.service
     dst: /usr/lib/systemd/system/t3-sandbox-stay-awake.service
+  - src: package/t3-sandbox-tray.desktop
+    dst: /etc/xdg/autostart/t3-sandbox-tray.desktop
+    type: config
+  # hicolor, which every icon theme falls back to, so the tray finds them by
+  # name.
+  - src: package/icons/
+    dst: /usr/share/icons/hicolor/scalable/apps
 # Enable the stay-awake service (host/stay-awake.sh) on install. pacman runs
 # post_upgrade instead of post_install on upgrades; dpkg and rpm run the same
 # script for both.

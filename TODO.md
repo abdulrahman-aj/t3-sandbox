@@ -39,6 +39,10 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   `wsl --mount --vhd ... --bare`, Linux with `qemu-nbd`, and each side imports the sandbox with `incus admin recover`.
   Needs a clean stop before each reboot, Windows Fast Startup and hibernation off, and a way to carry settings changed
   on one side to the other. Deferred until the Windows sandbox passes its gates in [docs/windows.md](docs/windows.md).
+- [ ] **More in the tray.** Its first version left out Snapshot, Restore, Start and Stop, and a window to manage
+  the sandbox, until someone needs them. A Stop on Windows has a catch: `keep-running.ps1` keeps the PC awake while
+  the distro runs, even when the sandbox inside it is stopped, so Stop would also have to stop the distro, or the
+  task would have to check the sandbox.
 - [ ] **Off-host backups.** Snapshots live on the host's disk only. Pushed Git work is the only off-host copy.
 - [ ] **Sandbox-specific agent-config.** The sandbox gets the same `global/AGENTS.md` and skills as other machines,
   including the fleet and delegation rules. The sandbox note and the `t3-sandbox` skill override those that send

@@ -22,6 +22,7 @@ stdenvNoCC.mkDerivation {
       ../bin
       ../completions
       ../host
+      ../package/icons
       ../sandbox
     ];
   };

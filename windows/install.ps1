@@ -15,6 +15,10 @@ param(
   # Set everything up, but ask nothing and start nothing: no sign-ins, no
   # boot task start, no `t3-sandbox up`. For CI and testing.
   [switch]$SetupOnly,
+  # Internal: the tray's Update, which runs the newest install.ps1 from Pages
+  # with this. When only the distro's package changed, it upgrades that and
+  # runs `t3-sandbox up`, with no Windows prompt and no boot task restart.
+  [switch]$Update,
   # Internal: the SID of the user who started setup, passed to the elevated
   # copy, which then pauses before its window closes.
   [string]$Owner
@@ -24,7 +28,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # Windows PowerShell's progress bar slows downloads tenfold.
 
 $site = 'https://abdulrahman-aj.github.io/t3-sandbox'
-$files = 'install.ps1', 'uninstall.ps1', 'keep-running.ps1', 'distro-setup.sh', 't3-sandbox.cmd'
+$files = 'install.ps1', 'uninstall.ps1', 'keep-running.ps1', 'distro-setup.sh', 't3-sandbox.cmd', 'tray.ps1'
 $dir = Join-Path $env:LOCALAPPDATA 't3-sandbox'
 $distro = 't3-sandbox'
 $wsl = "$env:ProgramFiles\WSL\wsl.exe"
@@ -36,6 +40,10 @@ $wslMsiSha256 = '2313EFC5873E3F8552F42E77F950FABD913C0289078FA89D2100F3421A525EA
 $env:WSL_UTF8 = '1'
 $OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+# conhost's --headless gives the tray's PowerShell a console that never
+# shows, which -WindowStyle Hidden can't promise when Windows Terminal is the
+# default console.
+$trayArgs = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dir\tray.ps1`""
 
 function Write-Step([string]$text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -178,6 +186,12 @@ function Get-TaskSetting {
     -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
 }
 
+# Which keep-running.ps1 the boot task runs, or runs when it next starts, for
+# the tray's Update (Install-PackageOnly).
+function Save-TaskCode {
+  (Get-FileHash (Join-Path $dir 'keep-running.ps1')).Hash | Set-Content (Join-Path $dir 'keep-running.started')
+}
+
 # (Re)starts the boot task and waits up to SECONDS for it to log that it
 # started the distro. keep-running.ps1 starts it at once when WSL works and
 # keeps retrying when it doesn't, so that long without success means it
@@ -218,12 +232,99 @@ function Read-Answer([string]$prompt) {
   Read-Host $prompt
 }
 
+# Global to every distro. memory: WSL's default of half the RAM leaves the
+# sandbox less than its 16 GiB limit on a 32 GiB PC. The rest keep the
+# sandbox running with nothing attached and let it run KVM.
+function Sync-WslConfig([int]$ramGiB) {
+  Write-Step 'Checking .wslconfig'
+  $memory = [math]::Max([math]::Floor($ramGiB / 2), $ramGiB - 8)
+  $wslconfigChanged = Merge-WslConfig @{
+    wsl2    = [ordered]@{ memory = "${memory}GB"; nestedVirtualization = 'true'; vmIdleTimeout = '-1' }
+    general = [ordered]@{ instanceIdleTimeout = '-1' }
+  }
+  # Applying it needs `wsl --shutdown`, which would stop the user's other
+  # distros too, so that's left to them or the next restart.
+  # Not @(...): that would wrap an empty list in one more. Unknown ($null)
+  # counts 0, which skips only the warning.
+  if ($wslconfigChanged -and (Get-RunningDistro).Count) {
+    Write-Warning 'WSL is running, so these settings apply after the next Windows restart or `wsl --shutdown` (which stops every distro).'
+  }
+}
+
+# Runs distro-setup.sh, which also upgrades the package.
+function Install-Distro {
+  Write-Step 'Setting up the distro'
+  # Copied in, since automount is off; /var/tmp because /tmp is a tmpfs that
+  # goes if the distro stops between the two calls. Dropping CRs also undoes
+  # a Windows checkout's line endings.
+  Send-Distro (Get-Content -Raw (Join-Path $dir 'distro-setup.sh')) root 'cat > /var/tmp/t3-sandbox-setup.sh'
+  $computer = $env:COMPUTERNAME.ToLower()
+  $code = 0
+  try { Invoke-Distro root bash /var/tmp/t3-sandbox-setup.sh $computer } catch { $code = $LASTEXITCODE }
+  if ($code -notin 0, 100) { throw "Setting up the distro failed with exit code $code." }
+  if ($code -eq 100) {
+    # systemd and the default user take effect only when the distro starts.
+    Write-Host "    restarting $distro for its new wsl.conf"
+    Invoke-Native $wsl --terminate $distro
+  }
+}
+
+# The tray icon (tray.ps1) starts at each logon of this user. CreateSubKey
+# opens the Run key, or creates it in a profile that has none yet.
+function Register-Tray {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+  $key.SetValue('t3-sandbox-tray', "conhost.exe $trayArgs")
+  $key.Close()
+}
+
+# Restarts the tray icon, so it runs the files just copied. Only from a
+# process that isn't elevated: the tray, and the terminals it opens, would
+# run elevated too.
+function Invoke-Tray {
+  Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like "*$dir\tray.ps1*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Process conhost.exe -ArgumentList $trayArgs
+}
+
+# The tray's Update, when the Windows side needs nothing new: no WSL
+# install, no task to register, and the keep-running.ps1 that the boot task
+# runs (Save-TaskCode): a new one takes effect only when a full setup
+# restarts the task. Not the one in $dir, which a full setup cancelled at
+# its Windows prompt has already replaced. Then the distro's package and
+# `up` are all there is, and neither needs an administrator. Sets
+# $script:packageOnly when it did that; not a return value, for the reason
+# Install-Sandbox gives.
+function Install-PackageOnly {
+  $started = Get-Content (Join-Path $dir 'keep-running.started') -ErrorAction SilentlyContinue
+  Copy-SetupFile
+  $wslOk = (Test-Path $wsl) -and [version](Get-Item $wsl).VersionInfo.ProductVersion -ge $wslVersion
+  $task = Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue
+  if (-not ($wslOk -and (Get-Distro) -and $task -and $started -eq (Get-FileHash (Join-Path $dir 'keep-running.ps1')).Hash)) {
+    Write-Host 'The Windows side changed too, so setup runs in full.'
+    return
+  }
+  Sync-WslConfig ([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB))
+  Install-Distro
+  Register-Tray
+  if (-not $SetupOnly) {
+    Write-Step 'Running t3-sandbox up'
+    Invoke-Distro agent t3-sandbox up
+    if (-not (Test-Admin)) { Invoke-Tray }
+  }
+  $script:packageOnly = $true
+}
+
 # Sets $script:exitCode to 3010 when Windows must restart. Not a return
 # value: capturing the function's output would take the terminal away from
 # the native commands it runs, such as the sign-in prompts.
 function Install-Sandbox {
   if ([Environment]::OSVersion.Version.Build -lt 22000) {
     throw 't3-sandbox needs Windows 11: WSL''s nestedVirtualization and vmIdleTimeout settings work only there.'
+  }
+
+  if ($Update) {
+    Install-PackageOnly
+    if ($script:packageOnly) { return }
   }
 
   # Not elevated: fetch the files and relaunch elevated, once.
@@ -234,6 +335,7 @@ function Install-Sandbox {
     if ($SetupOnly) { $argList += '-SetupOnly' }
     Write-Host 'Setup continues in a new window, after you approve the Windows prompt.'
     $script:exitCode = (Start-Process powershell.exe -Verb RunAs -ArgumentList $argList -Wait -PassThru).ExitCode
+    if ($script:exitCode -eq 0 -and -not $SetupOnly) { Invoke-Tray }
     return
   }
 
@@ -333,22 +435,7 @@ function Install-Sandbox {
     throw 'Virtual Machine Platform is on, but the hypervisor isn''t running. If `bcdedit` shows hypervisorlaunchtype Off, set it to Auto and restart.'
   }
 
-  # Global to every distro. memory: WSL's default of half the RAM leaves the
-  # sandbox less than its 16 GiB limit on a 32 GiB PC. The rest keep the
-  # sandbox running with nothing attached and let it run KVM.
-  Write-Step 'Checking .wslconfig'
-  $memory = [math]::Max([math]::Floor($ramGiB / 2), $ramGiB - 8)
-  $wslconfigChanged = Merge-WslConfig @{
-    wsl2    = [ordered]@{ memory = "${memory}GB"; nestedVirtualization = 'true'; vmIdleTimeout = '-1' }
-    general = [ordered]@{ instanceIdleTimeout = '-1' }
-  }
-  # Applying it needs `wsl --shutdown`, which would stop the user's other
-  # distros too, so that's left to them or the next restart.
-  # Not @(...): that would wrap an empty list in one more. Unknown ($null)
-  # counts 0, which skips only the warning.
-  if ($wslconfigChanged -and (Get-RunningDistro).Count) {
-    Write-Warning 'WSL is running, so these settings apply after the next Windows restart or `wsl --shutdown` (which stops every distro).'
-  }
+  Sync-WslConfig $ramGiB
 
   if (-not (Get-Distro)) {
     Write-Step "Installing Debian as the $distro distro"
@@ -357,20 +444,7 @@ function Install-Sandbox {
     Invoke-Native $wsl @installArgs
   }
 
-  Write-Step 'Setting up the distro'
-  # Copied in, since automount is off; /var/tmp because /tmp is a tmpfs that
-  # goes if the distro stops between the two calls. Dropping CRs also undoes
-  # a Windows checkout's line endings.
-  Send-Distro (Get-Content -Raw (Join-Path $dir 'distro-setup.sh')) root 'cat > /var/tmp/t3-sandbox-setup.sh'
-  $computer = $env:COMPUTERNAME.ToLower()
-  $code = 0
-  try { Invoke-Distro root bash /var/tmp/t3-sandbox-setup.sh $computer } catch { $code = $LASTEXITCODE }
-  if ($code -notin 0, 100) { throw "Setting up the distro failed with exit code $code." }
-  if ($code -eq 100) {
-    # systemd and the default user take effect only when the distro starts.
-    Write-Host "    restarting $distro for its new wsl.conf"
-    Invoke-Native $wsl --terminate $distro
-  }
+  Install-Distro
 
   # As on a Linux host, `up` copies the distro's Git identity and GitHub
   # login into the sandbox. Copied from Windows when it has them; otherwise
@@ -399,8 +473,9 @@ function Install-Sandbox {
     Invoke-Distro agent gh auth login --hostname github.com --git-protocol https --web
   }
 
-  Write-Step 'Adding the t3-sandbox command'
+  Write-Step 'Adding the t3-sandbox command and tray icon'
   Add-ToPath (Join-Path $dir 'bin')
+  Register-Tray
 
   Write-Step 'Checking the start-at-boot task'
   $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
@@ -419,7 +494,9 @@ function Install-Sandbox {
       Write-Warning "Task Scheduler refused a start-at-boot task without a password: $_"
     }
   }
-  if (-not $SetupOnly) {
+  if ($SetupOnly) {
+    if ($task -and $task.State -ne 'Running') { Save-TaskCode }
+  } else {
     # Whether the task, new or left by an earlier run, starts the distro.
     # Restarted even when it runs, since only a start's log shows that. Task
     # Scheduler runs a started task under its logon type, as at boot.
@@ -449,7 +526,7 @@ function Install-Sandbox {
       $ok = Invoke-BootTask
       Write-Warning 'The sandbox will start when you log in, not at boot.'
     }
-    if (-not $ok) { Write-Warning "The start-at-boot task couldn't start the distro; see $dir\keep-running.log." }
+    if ($ok) { Save-TaskCode } else { Write-Warning "The start-at-boot task couldn't start the distro; see $dir\keep-running.log." }
   }
 
   if (-not $SetupOnly) {
@@ -457,10 +534,14 @@ function Install-Sandbox {
     Invoke-Distro agent t3-sandbox up
     Write-Host ''
     Write-Host 'Done. In a new terminal, `t3-sandbox` works as on Linux: shell, doctor, limits, pair, snapshot.'
+    # A relaunch's parent starts the tray; an elevated tray would open
+    # elevated terminals.
+    if (-not $Owner) { Write-Host 'The tray icon starts when you next log in.' }
   }
 }
 
 $exitCode = 0
+$packageOnly = $false
 try {
   Install-Sandbox
 } catch {

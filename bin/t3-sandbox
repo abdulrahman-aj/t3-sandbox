@@ -60,6 +60,7 @@ Usage: t3-sandbox COMMAND [ARG]
   doctor          Check the sandbox, T3, updates and sign-ins, with fixes
   shell           Open a shell in the sandbox as the agent user
   pair            Print a one-time link to pair the sandbox with T3
+  tray            Show the tray icon (your desktop starts it at login)
   desktop [stop]  Start the sandbox's desktop and print its address, or stop it
   update          Update now instead of nightly, then run doctor
   snapshot [SNAP] Snapshot the sandbox
@@ -117,13 +118,23 @@ case $cmd in
     as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
     as_incus bash "$root/host/sign-ins.sh" "$name" "$agents" up "$PATH"
     as_incus "${pair[@]}"
+    # Last, so it records only an up that succeeded: the trays and doctor
+    # compare it with the installed version (host/status.sh).
+    as_incus incus config set "$name" user.t3-sandbox.version="$version" </dev/null
     ;;
-  doctor) bash "$root/host/doctor.sh" "$name" "$agents" ;;
+  doctor) bash "$root/host/doctor.sh" "$name" "$agents" "$version" ;;
   shell) exec incus exec "$name" -- su - agent ;;
   pair) "${pair[@]}" ;;
+  # Optional on a desktop, so with no python3 or session bus it exits 0 and
+  # autostart stays quiet; host/tray.py does the same for its other needs.
+  tray)
+    command -v python3 >/dev/null || { echo "t3-sandbox tray: needs python3" >&2; exit 0; }
+    exec python3 "$root/host/tray.py" "$(readlink -f "$0")"
+    ;;
+  _status) bash "$root/host/status.sh" "$name" "$version" ;;
   # Inside, so agents run the same command (sandbox/desktop.sh).
   desktop) incus exec "$name" -- su - agent -c "t3-sandbox-desktop $(printf %q "${1:-start}")" ;;
-  update) bash "$root/host/update.sh" "$name" "$agents" ;;
+  update) bash "$root/host/update.sh" "$name" "$agents" "$version" ;;
   # Without a terminal on stdin, incus reads snapshot config from it, so an
   # agent's open pipe would make it wait forever.
   snapshot) incus snapshot create "$name" "$@" </dev/null ;;
