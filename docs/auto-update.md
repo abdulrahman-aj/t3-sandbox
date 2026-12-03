@@ -50,13 +50,14 @@ settings passed in the environment work.
 | Key | Written by | Value |
 |---|---|---|
 | `user.t3-sandbox.auto-update` | `up` | `true` or `false` |
-| `user.t3-sandbox.setting.agents`, `.vms`, `.memory`, `.cpus`, `.priority` | `up` | The settings `up` ran with |
+| `user.t3-sandbox.setting.agents` | `up` | The agents `up` installed |
 | `user.t3-sandbox.version` | `up` and the job, after their last step succeeds | The version applied |
-| `user.t3-sandbox.auto-update-error` | The job | `<version> <time>: <reason>` of the last failure |
+| `user.t3-sandbox.auto-update-error` | The job | `apply <version> <time>: <reason>`, or `distro <time>: <reason>` on Windows |
 | `user.t3-sandbox.auto-update-skip` | `restore` | A version not to apply |
 
-The `setting.` prefix keeps these apart from the limit overrides, which `limits.sh` stores in
-`user.t3-sandbox.memory` and its siblings.
+The other settings need no key, because their result is already on the instance: the limits and their overrides,
+the VM devices and the stay-awake key. The job leaves them as they are (next sections), so a later
+`t3-sandbox limits reset` or a manual `up` stays the only thing that changes them.
 
 ## The nightly job
 
@@ -64,7 +65,9 @@ The `setting.` prefix keeps these apart from the limit overrides, which `limits.
 after the 03:00 Incus snapshot and before the sandbox's own 04:00 update. The timer is `Persistent=true`, so a
 night the host was off runs after the next boot. The service has `After=incus.service network-online.target`,
 `Wants=network-online.target` and `TimeoutStartSec=1h`, like the sandbox's update service. On NixOS the module
-defines both units, with `incus`, `bash`, `gawk` and `jq` on the service's `path`, as it does for stay-awake.
+defines both units. The service's `path` lists every command the job's scripts call: Incus, bash, gawk,
+util-linux for `flock`, curl for the HTTPS check, and Tailscale when the host runs it. The NixOS CI job runs the
+service, so a missing one fails there.
 
 The package's postinstall enables and starts only the timer, never the service, so a package upgrade can't kill a
 running job. Its preremove disables the timer on removal only. The timer stays enabled whatever the setting, and
@@ -72,24 +75,30 @@ the job does nothing for a sandbox whose setting is off.
 
 Each run:
 
-1. **On Windows only, upgrade the distro.** `apt-get update` then `apt-get full-upgrade`, non-interactive and with
-   a lock timeout, as `sandbox/update.sh` runs them. The job then `exec`s the newly installed copy of itself, so the
-   rest runs at the new version. The job knows it's on Windows by a marker that `windows/distro-setup.sh` writes.
-   On Linux the job runs from the installed package, which only the user's upgrades change, so it never runs at a
-   version older than the package.
+1. **On Windows only, and only when some sandbox has `auto-update=true`, upgrade the distro.** With the setting
+   off, which is the default, the distro is left alone. `apt-get update` then `apt-get full-upgrade`,
+   non-interactive and with a lock timeout, as `sandbox/update.sh` runs them. A failure is recorded as a `distro`
+   error on each such sandbox, and the next night that upgrades cleanly removes it. After the upgrade the job
+   `exec`s the newly installed copy of itself, so the rest runs at the new version. The job knows it's on Windows by
+   a marker that `windows/distro-setup.sh` writes. On Linux the job runs from the installed package, which only the
+   user's upgrades change, so it never runs at a version older than the package.
 2. **For each sandbox with `auto-update=true`**, skip it when any of these holds:
    - It's stopped. The job never starts a sandbox, so a sandbox someone stopped stays stopped and the host can
      sleep. It's applied on a later night when it's running.
    - `user.t3-sandbox.version` equals the installed version.
    - The installed version equals `auto-update-skip`.
-3. **Take the per-sandbox lock** that `up` also takes, a file in `/run/lock`, so a manual `up` and the job never
-   overlap. Inside the sandbox, provisioning and the sandbox's nightly update take one shared lock. So `up`, this
+3. **Take the per-sandbox lock** that `up` also takes, so a manual `up` and the job never overlap. It's a file in
+   `/run/t3-sandbox`, a directory that the package's tmpfiles.d entry (and the NixOS module) creates as `2770
+   root:incus-admin`. `/run/lock` won't do: it's `0755 root:root` on Arch, Fedora and NixOS, and where it's sticky,
+   `fs.protected_regular` stops root from opening a lock file the user created. `up` opens the file with umask 007,
+   so the job and the user share it. A `make install` has no such directory and no job, so `up` takes no lock
+   there. Inside the sandbox, provisioning and the sandbox's nightly update take one shared lock. So `up`, this
    job, `t3-sandbox update` and the 04:00 run wait for each other, which also covers a boot after a missed night,
    when both timers fire together. Today a manual `up` can already race the 04:00 run, and this lock fixes that too.
 4. **Snapshot** the sandbox as `pre-<new version>` with the profile's two-week expiry, unless that snapshot already
    exists. It exists after a failed night, and keeping it keeps the state from before the first attempt, not a
    half-applied one.
-5. **Apply** by running `up`'s steps as root with the recorded settings, minus the ones that need a person or the
+5. **Apply** by running `up`'s steps as root with the recorded agents, minus the ones that need a person or the
    host user (next section).
 6. **Record the outcome.** On success, set `user.t3-sandbox.version`. On failure, set `auto-update-error`. A failed
    sandbox is tried again the next night, because its version still differs.
@@ -99,8 +108,8 @@ Each run:
 | Step of `up` | In the job |
 |---|---|
 | Host setup (`setup.sh`, needs sudo) | Skipped. Fails if the bridge is missing |
-| `create.sh`, limits, VMs | Run with the recorded settings |
-| Stay-awake | Unchanged: its key is already on the instance |
+| `create.sh` | Runs with the recorded agents, leaving the limits as they are |
+| Limits, VMs, stay-awake | Skipped: their result is already on the instance. A release that changes these steps reaches the sandbox at its next manual `up` |
 | `connect.sh`: Tailscale | Runs if the sandbox is logged in and tagged. Otherwise it fails with "needs `t3-sandbox up`", because tagging takes a login (`--force-reauth`), which would wait for a person |
 | `connect.sh`: isolation check, skills, `t3 up`, Serve, HTTPS check | Run |
 | `connect.sh`: GitHub token, Git identity, agent-config | Skipped. The sandbox keeps what the last `up` gave it. These read the host user's keyring and Git config, which a root service can't. The agent-config is the user's own, and `up` reinstalls it |
@@ -109,8 +118,8 @@ Each run:
 The skipped steps all come from the host user. So the job needs no owner, no switch to that user and none of the
 user's environment.
 
-Like the sandbox's nightly `t3 update`, a step can restart T3. `t3 service install` restarts it when a release
-changes the service, and `t3 up` restarts it when remote access had drifted. A restart stops running agent turns.
+`t3 up` restarts T3 when remote access had drifted from the settings `up` gives it. A restart stops running agent
+turns, as the sandbox's nightly `t3 update` already can.
 
 ## Rolling back
 
@@ -123,8 +132,9 @@ off for that version alone without applying it.
 
 ## Reporting
 
-`doctor` gains one line. Its state comes from the keys, not from the job clearing them. A stale error from a
-version the sandbox has since reached is ignored, so a successful manual `up` clears the failure. Fixes carry the
+`doctor` gains one line. Its state comes from the keys, not from the job clearing them. An `apply` error for a
+version the sandbox has since reached is ignored, so a successful manual `up` clears the failure. A `distro` error
+shows until a night upgrades the distro cleanly. Fixes carry the
 `${fix}` prefix (`T3_SANDBOX_NAME=…`), like doctor's other fixes.
 
 | State | Line |
@@ -134,7 +144,9 @@ version the sandbox has since reached is ignored, so a successful manual `up` cl
 | On, waiting for tonight or for the sandbox to run | `info  Auto-update applies 0.2.2 tonight` |
 | On, the last try at the installed version failed | `FAIL  Auto-update couldn't apply 0.2.2 on 2026-12-05: <reason>  ->  t3-sandbox up` |
 | On, the installed version is skipped | `info  Auto-update skips 0.2.2, which you rolled back  ->  t3-sandbox up applies it` |
-| On, but the timer isn't enabled | `FAIL  Auto-update is on, but its timer isn't enabled  ->  sudo systemctl enable --now t3-sandbox-auto-update.timer` |
+| On Windows, the last distro upgrade failed | `FAIL  Auto-update couldn't upgrade the distro on 2026-12-05: <reason>  ->  run the install command again` |
+| On, the timer is installed but not enabled | `FAIL  Auto-update is on, but its timer isn't enabled  ->  sudo systemctl enable --now t3-sandbox-auto-update.timer` |
+| On, no timer is installed (`make install`, or NixOS without the module) | `FAIL  Auto-update is on, but nothing runs it  ->  install t3-sandbox's package or NixOS module, or set T3_SANDBOX_AUTO_UPDATE=0` |
 
 A failure fails `doctor`, as a stalled nightly update does.
 
@@ -162,6 +174,12 @@ In `test/host-setup.sh`, on all five distros:
 - **A stopped sandbox** stays stopped and unapplied.
 - **Rolling back.** Restoring `pre-<version>` sets the skip, and the next run leaves the sandbox alone.
 - **Doctor after a manual fix.** With the error naming the version the sandbox now records, `doctor` passes.
+- **Limits survive.** After `t3-sandbox limits reset` with a changed setting, a job run leaves the new limits.
 
 The success path through `connect.sh` needs a real tailnet, like the rest of `connect.sh`, so the fresh-setup
-walkthroughs check it. The Windows workflow checks that the job upgrades the distro's packages and re-runs itself.
+walkthroughs check it.
+
+The lock test runs `up` as a non-root user in `incus-admin`, since the rest of the test runs as root and would hide
+permission problems between the user and the job. The Windows step runs on the Debian job, with the Windows marker
+written: the job upgrades the packages, then re-runs itself. The Windows workflow installs the published package,
+so it can't test a PR's version of the job.
