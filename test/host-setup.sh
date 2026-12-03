@@ -24,7 +24,7 @@ in_vm() { incus exec "$vm" -- /bin/sh -lc '"$@"' sh "$@"; }
 # throttled disk, and package installs took minutes. Everything inside the VM
 # runs the same; only the host's power loss could corrupt this throwaway VM.
 incus init "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c security.secureboot=false \
-  -d root,size=30GiB,io.cache=unsafe
+  -d root,size=30GiB -d root,io.cache=unsafe
 # KEEP=1 leaves the VM (and its btrfs volume) for debugging; delete them with
 # `incus delete --force` and `incus storage volume delete`.
 [[ -n ${KEEP:-} ]] || trap 'incus delete --force "$vm"' EXIT
