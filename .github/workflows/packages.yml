@@ -39,8 +39,9 @@ jobs:
       # The host tests take about 10 minutes and test none of these files, so a
       # pull request that changes only them skips the tests. Pushes always run them.
       # The Windows installer, the release scripts and the repo test are
-      # neither packaged nor run by the host tests; their own workflows test
-      # them, and make check above still lints them.
+      # neither packaged nor run by the host tests. make check above still
+      # shellchecks the shell scripts among them; the Windows and Repos
+      # workflows test their own files; the release scripts run only on tags.
       - id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}

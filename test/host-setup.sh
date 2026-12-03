@@ -22,7 +22,8 @@ in_vm() { incus exec "$vm" -- /bin/sh -lc '"$@"' sh "$@"; }
 # direct I/O and flushes (io.cache=unsafe): Incus's default sends every fsync
 # in the sandbox, of which dpkg makes thousands, through to the runner's
 # throttled disk, and package installs took minutes. Everything inside the VM
-# runs the same; only the host's power loss could corrupt this throwaway VM.
+# runs the same, orderly reboots included; a crash of the runner's OS or host
+# could lose the VM's writes, which no check here depends on.
 incus init "$image" "$vm" --vm -c limits.cpu=4 -c limits.memory=8GiB -c security.secureboot=false \
   -d root,size=30GiB -d root,io.cache=unsafe
 # KEEP=1 leaves the VM (and its btrfs volume) for debugging; delete them with
@@ -336,12 +337,6 @@ in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop stop
 in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session|xfconfd"'
 
 echo "== stay awake"
-# Checks every second instead of 30, from a drop-in under /run (writable on
-# NixOS too), which the reboot at the end removes, so the last check runs
-# the service as installed.
-in_vm sh -c 'mkdir -p /run/systemd/system/t3-sandbox-stay-awake.service.d &&
-  printf "[Service]\nEnvironment=T3_SANDBOX_STAY_AWAKE_POLL=1\n" >/run/systemd/system/t3-sandbox-stay-awake.service.d/ci.conf &&
-  systemctl daemon-reload && systemctl restart t3-sandbox-stay-awake'
 # The service that the package (on NixOS, the module) installs holds a logind
 # idle inhibitor while the sandbox runs, without a login session: the VM has
 # none. Counted by WHO and WHAT, the first and sixth columns; fails if it
@@ -351,7 +346,8 @@ inhibitors() {
   out=$(in_vm systemd-inhibit --list --no-legend --no-pager) || return 1
   awk '$1 == "t3-sandbox" && $6 == "idle"' <<<"$out" | wc -l
 }
-# Polls: the service checks every second here, and every 30 after the reboot.
+# Polls: the service checks every 30 seconds as installed, every second with
+# the drop-in below.
 inhibitors_are() {
   for _ in $(seq 120); do
     [[ $(inhibitors) == "$1" ]] && return
@@ -362,11 +358,19 @@ inhibitors_are() {
   return 1
 }
 awake() { in_vm bash "$share/host/stay-awake.sh" set test-sandbox "$@"; }
-# T3_SANDBOX_STAY_AWAKE unset, 0, a typo, then 1.
+# T3_SANDBOX_STAY_AWAKE unset, then 0, with the service as the install left
+# it: running, and polling at its own interval.
 awake ''
 inhibitors_are 1
 awake 0
 inhibitors_are 0
+# The rest checks every second instead of 30, from a drop-in under /run
+# (writable on NixOS too), which the reboot at the end removes, so the last
+# check runs the service as installed again.
+in_vm sh -c 'mkdir -p /run/systemd/system/t3-sandbox-stay-awake.service.d &&
+  printf "[Service]\nEnvironment=T3_SANDBOX_STAY_AWAKE_POLL=1\n" >/run/systemd/system/t3-sandbox-stay-awake.service.d/ci.conf &&
+  systemctl daemon-reload && systemctl restart t3-sandbox-stay-awake'
+# A typo, then 1.
 if awake off 2>/dev/null; then echo "accepted T3_SANDBOX_STAY_AWAKE=off" >&2; exit 1; fi
 awake 1
 inhibitors_are 1
