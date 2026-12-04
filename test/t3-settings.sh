@@ -27,14 +27,15 @@ holds "a new file" '.linkedEnvironmentsEnabled and
 [[ $(stat -c %a "$file") == 600 ]] || { echo "FAIL a new file has mode $(stat -c %a "$file")" >&2; failed=1; }
 
 # What T3 wrote stays: Codex's setup mode, Antigravity's sign-in method, a
-# provider t3-sandbox doesn't manage and other settings. The providers turned
+# provider t3-sandbox doesn't manage and other settings. A config.enabled,
+# which T3 also honours, goes. The providers turned
 # on get T3's driver and Antigravity the agy that mise installs.
 cat >"$file" <<'EOF'
 {"theme": "dark",
  "providerInstances": {
    "codex": {"driver": "codex", "config": {"setupMode": "managed"}},
    "cursor": {"driver": "cursor", "enabled": true, "config": {"x": 1}},
-   "antigravity": {"driver": "antigravity", "config": {"authMethod": "oauth-personal"}}}}
+   "antigravity": {"driver": "antigravity", "config": {"authMethod": "oauth-personal", "enabled": false}}}}
 EOF
 run claude codex agy opencode
 # shellcheck disable=SC2016 # a jq variable

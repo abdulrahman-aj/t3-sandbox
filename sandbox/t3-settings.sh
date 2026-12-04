@@ -23,8 +23,10 @@ agents=("$@")
 # dropped from T3_SANDBOX_AGENTS, so its provider goes off rather than
 # offering threads that can't start. Antigravity runs the agy that mise
 # installs, not one T3 picks by itself. Merged into what T3 wrote, such as
-# Codex's setupMode and Antigravity's sign-in method; other providers are
-# left as they are.
+# Codex's setupMode and Antigravity's sign-in method, except a config.enabled,
+# which T3 also honours when false (resolveProviderInstanceEnabled): dropped,
+# so the top-level enabled is the one switch. Other providers are left as
+# they are.
 enable=()
 for agent in "${agents[@]}"; do
   case $agent in
@@ -46,7 +48,7 @@ new=$(jq -s --arg agy ~/.local/share/mise/shims/agy 'if length == 0 then {}
   else error("not one JSON object") end | .linkedEnvironmentsEnabled = true
   | $ARGS.positional as $on
   | reduce ("claudeAgent", "codex", "opencode", "antigravity") as $id (.;
-      .providerInstances[$id] |= ({driver: $id} + (. // {}) + {enabled: ($on | index($id) != null)}
+      .providerInstances[$id] |= ({driver: $id} + (. // {}) + {enabled: ($on | index($id) != null)} | del(.config.enabled)
         | if $id == "antigravity" and .enabled then .config.binaryPath = $agy else . end))' \
   --args "${enable[@]}" <"$real")
 tmp=$(mktemp -p "${real%/*}")
