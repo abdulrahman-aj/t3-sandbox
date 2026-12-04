@@ -13,7 +13,8 @@ license: MIT
 overrides:
   # incus-base skips the QEMU and GUI libraries that incus pulls in for VMs.
   deb:
-    depends: [incus-base, btrfs-progs, curl, gh, git, jq, openssh-client, sudo]
+    # The removal hook stops timers through each logged-in user's bus.
+    depends: [incus-base, btrfs-progs, curl, dbus-user-session, gh, git, jq, openssh-client, sudo]
     suggests: [python3-gi]
   rpm:
     depends: [incus, btrfs-progs, curl, gh, git, jq, openssh-clients, sudo]

@@ -104,7 +104,8 @@ jobs:
           restore-keys: ci-apt-${{ hashFiles('test/ci-incus.sh') }}-
       - name: Set up Incus with KVM
         run: bash test/ci-incus.sh
-      - run: sudo bash test/host-setup.sh "${{ matrix.image }}" ${{ matrix.args }}
+      - name: Check package setup, user units and sandbox
+        run: sudo bash test/host-setup.sh "${{ matrix.image }}" ${{ matrix.args }}
 
   # The only job with the signing key, and it waits for a reviewer other than
   # the tag's pusher (the `release` environment).

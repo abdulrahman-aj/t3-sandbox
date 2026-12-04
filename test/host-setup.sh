@@ -120,6 +120,27 @@ else
   in_vm bash "$share/host/setup.sh" root 12GiB
   in_vm bash "$share/host/setup.sh" root 12GiB
 fi
+
+echo "== link timer"
+if [[ $image != *nixos* ]]; then
+  in_vm useradd -m link-probe
+fi
+link_uid=$(in_vm id -u link-probe)
+link_ctl() {
+  in_vm timeout 30 runuser -u link-probe -- env XDG_RUNTIME_DIR="/run/user/$link_uid" systemctl --user "$@"
+}
+# Incus exec has no login session. Lingering starts a real user manager and
+# keeps it running through package removal.
+in_vm loginctl enable-linger link-probe
+in_vm systemctl start "user@$link_uid.service"
+link_ctl is-system-running --wait || true
+link_ctl is-enabled t3-sandbox-link.timer
+link_ctl is-active t3-sandbox-link.timer
+link_ctl start t3-sandbox-link.service
+# Trusted journal fields select service output, without systemd's own messages.
+link_output=$(in_vm journalctl -b -q -o cat _UID="$link_uid" _SYSTEMD_USER_UNIT=t3-sandbox-link.service)
+[[ -z $link_output ]] || { echo "$link_output" >&2; exit 1; }
+
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 # An agent's shell has a pipe on stdin that never closes; snapshot must not
 # wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.
@@ -501,5 +522,13 @@ echo "the host lost $((lost >> 20)) MiB to a full sandbox and its snapshots"
 # Uninstall needs the sandbox gone; destroy would also log out of a tailnet
 # this one never joined.
 in_vm incus delete --force test-sandbox
+if [[ $image == *debian* || $image == *ubuntu* ]]; then
+  # The reboot above must have left the timer running before removal.
+  link_ctl is-active t3-sandbox-link.timer
+fi
 echo y | in_vm bash "$share/host/uninstall.sh"
+if [[ $image == *debian* || $image == *ubuntu* ]]; then
+  # A query must succeed against the still-running manager.
+  [[ $(link_ctl show -p ActiveState --value t3-sandbox-link.timer) == inactive ]]
+fi
 echo "PASS $image${btrfs:+ ($btrfs)}"

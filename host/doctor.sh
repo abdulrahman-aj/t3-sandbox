@@ -58,23 +58,8 @@ case $status in
 esac
 check "T3 service is running" "${fix}t3-sandbox up" \
   as_agent 'systemctl --user is-active --quiet t3code.service'
-# Fetched over the tailnet: the same path a linked T3 takes. Retries because
-# Serve answers 502 while T3 is still starting, as it is right after
-# `t3-sandbox update` or `t3-sandbox up` restarts it.
 dns=$(as_agent 'tailscale status --json | jq -r .Self.DNSName' 2>/dev/null)
-url=https://${dns%.}/
-fetch=(curl --disable --noproxy '*' -fsS -o /dev/null --max-time 5 --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 "$url")
-check "T3 answers at $url from inside $name" "${fix}t3-sandbox up" as_agent "$(printf '%q ' "${fetch[@]}")"
-if tailscale status >/dev/null 2>&1; then
-  if "${fetch[@]}" >/dev/null 2>&1; then
-    echo "ok    This host can reach $url over the tailnet"
-  else
-    echo "FAIL  $(bash "$(dirname "$0")/tailnet-inbound.sh" "$url")  ->  see $(dirname "$0")/tailnet-policy.md"
-    failed=1
-  fi
-else
-  echo "info  This host isn't on the tailnet, so doctor couldn't check that your devices reach $url"
-fi
+bash "$(dirname "$0")/t3-ready.sh" "$name" "https://${dns%.}/" doctor "$fix" || failed=1
 # Two days, so one missed night (host off) doesn't fail it.
 check "Updated in the last two days" "${fix}t3-sandbox update" \
   incus exec "$name" -- sh -c 'find /var/lib/t3-sandbox-updated -mmin -2880 2>/dev/null | grep -q .'
