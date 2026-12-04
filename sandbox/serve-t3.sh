@@ -14,9 +14,12 @@ unreadable() {
   exit 1
 }
 json=$(tailscale serve status --json) || unreadable
-# jq -e exits 1 for false and higher when the status isn't JSON.
+# On 443 only, which the removal below acts on: a /desktop of the user's own
+# on another port isn't this one. jq -e exits 1 for false and higher when
+# the status isn't JSON.
 found=0
-jq -e 'any(.Web // {} | .[]; .Handlers // {} | has("/desktop"))' <<<"$json" >/dev/null || found=$?
+jq -e 'any(.Web // {} | to_entries[] | select(.key | endswith(":443")) | .value; .Handlers // {} | has("/desktop"))' \
+  <<<"$json" >/dev/null || found=$?
 case $found in
   0) tailscale serve --https=443 --set-path=/desktop off ;;
   1) ;;

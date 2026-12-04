@@ -11,8 +11,8 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 state=$tmp/serve.json
 # Status fails while $tmp/status-fails exists, prints that file instead
-# while $tmp/status-text does, and removing a path fails while
-# $tmp/off-fails exists.
+# while $tmp/status-text does, and removing the path fails while
+# $tmp/off-fails exists or when 443 has no such handler.
 # shellcheck disable=SC2016 # jq programs
 cat >"$tmp/bin/tailscale" <<EOF
 #!/bin/sh
@@ -24,7 +24,8 @@ case "\$*" in
   "serve --bg --https=443 "*) edit --arg u "\$4" '.Web["box:443"].Handlers["/"].Proxy = \$u' ;;
   "serve --https=443 --set-path=/desktop off")
     [ ! -e "$tmp/off-fails" ] || exit 1
-    edit 'del(.Web[].Handlers["/desktop"])' ;;
+    jq -e '.Web["box:443"].Handlers | has("/desktop")' "$state" >/dev/null || exit 1
+    edit 'del(.Web["box:443"].Handlers["/desktop"])' ;;
   *) exit 2 ;;
 esac
 EOF
@@ -32,7 +33,7 @@ chmod +x "$tmp/bin/tailscale"
 export PATH=$tmp/bin:$PATH
 run() { bash "$repo/sandbox/serve-t3.sh" >/dev/null 2>&1; }
 legacy() { echo '{"Web": {"box:443": {"Handlers": {"/desktop": {"Proxy": "http://127.0.0.1:6080"}}}}}' >"$state"; }
-desktop_on_443() { jq -e 'any(.Web[]; .Handlers | has("/desktop"))' "$state" >/dev/null; }
+desktop_on_443() { jq -e '.Web["box:443"].Handlers | has("/desktop")' "$state" >/dev/null; }
 t3_on_443() { jq -e '.Web["box:443"].Handlers["/"].Proxy == "http://127.0.0.1:3773"' "$state" >/dev/null; }
 
 failed=0
@@ -46,6 +47,11 @@ legacy
 run || fail "a sandbox with the old desktop failed"
 t3_on_443 || fail "a sandbox with the old desktop doesn't publish T3"
 if desktop_on_443; then fail "the old desktop is still on 443"; fi
+
+# A /desktop on another port is someone else's: kept, and up carries on.
+echo '{"Web": {"box:9000": {"Handlers": {"/desktop": {"Proxy": "http://127.0.0.1:9001"}}}}}' >"$state"
+run || fail "a /desktop on another port failed"
+jq -e '.Web["box:9000"].Handlers | has("/desktop")' "$state" >/dev/null || fail "a /desktop on another port was removed"
 
 # Each way of not knowing stops up.
 legacy
