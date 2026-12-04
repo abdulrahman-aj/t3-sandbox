@@ -77,11 +77,14 @@ for agent in "${agents[@]}"; do
       # OpenCode 2.x routes it through its shared background service, which
       # it starts on first use on a fixed local port and leaves running: the
       # check would fail whenever that service can't start or answer (its
-      # port taken, say), and doctor would leave a server behind. OpenCode's
-      # own error goes into the reason, so a failure says why.
+      # port taken, say), and doctor would leave a server behind.
+      # OpenCode's own error goes into the reason, so a failure says why:
+      # the first error in its logs, where a server that died at startup
+      # says what killed it, or else all it printed.
       err=$(mktemp)
-      if ! config=$(opencode debug config --standalone 2>"$err"); then
-        why="opencode debug config failed: $(tr -s '[:space:]' ' ' <"$err" | sed 's/^ //; s/ $//' | cut -c1-300)" how=$up
+      if ! config=$(OPENCODE_PRINT_LOGS=1 opencode debug config --standalone 2>"$err"); then
+        reason=$(grep -m1 'level=ERROR' "$err" || cat "$err")
+        why="opencode debug config failed: $(tr -s '[:space:]' ' ' <<<"$reason" | sed 's/^ //; s/ $//' | cut -c1-800)" how=$up
       elif ! { [[ -n $marker ]] && jq -e --arg n "$note" '[.. | strings] | index($n)' <<<"$config" >/dev/null 2>&1; }; then
         why="OpenCode's config lacks the sandbox note" how=$up
       else

@@ -75,12 +75,24 @@ check git-lfs-reinstall sudo git lfs install --system
 # the t3-sandbox skill is in every harness's skills folder (link-skills.sh).
 # The check is doctor's own (sandbox/agents-told.sh).
 told=/usr/local/share/t3-sandbox/agents-told.sh
+# OpenCode commands at once all work, as when T3's provider and doctor's
+# checks run together: provisioning created OpenCode's database first, and
+# two processes creating it at once kill one of them.
+opencode_together() {
+  local pids=() pid rc=0
+  for _ in 1 2 3 4 5 6; do
+    opencode debug config --standalone >/dev/null &
+    pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+  return $rc
+}
+check opencode-together opencode_together
 check agents-told bash "$told" claude,codex,opencode,agy
 # Also when OpenCode's shared background service can't start, here because
-# another program holds its port. That gives the failure the check showed
-# now and then in CI; what stopped the service there is unknown, since the
-# check then discarded OpenCode's errors. Against a control, so the case is
-# real: a command that goes through that service fails.
+# another program holds its port, which the check doesn't depend on. Against
+# a control, so the case is real: a command that goes through that service
+# fails.
 opencode_service_down() {
   local pid rc=0
   python3 -c 'import socket, time

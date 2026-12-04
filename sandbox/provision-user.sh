@@ -58,6 +58,16 @@ done
 # repo's tools and env load without mise asking first. See TODO.md.
 mise settings set trusted_config_paths "$HOME"
 
+# OpenCode creates its database on first use and doesn't guard against two
+# processes doing it at once: when two start together in a home without one
+# (T3's provider and doctor's checks, say), one dies with "table ... already
+# exists". So it's created here, alone, before T3 is installed and starts
+# OpenCode. A no-op once the database exists; a failure shows OpenCode's
+# error but doesn't stop provisioning, and doctor's check repeats it.
+if [[ " ${agents[*]} " == *" opencode "* ]]; then
+  opencode debug config --standalone >/dev/null || true
+fi
+
 command -v t3 >/dev/null || npx -y t3@latest install
 
 # Chrome libraries and sandbox permission for T3's built-in headless browser,
