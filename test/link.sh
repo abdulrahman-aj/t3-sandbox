@@ -79,27 +79,59 @@ expect '.links.leaf | any(.environmentId == "rebuilt.example.ts.net" and .status
   "replacement was not linked, or cleanup removed the wrong rows"
 expect '.links.leaf | all(.environmentId != "bad-code.example.ts.net")' "accepted a credential containing a newline"
 
+# A completed link can be temporarily unreachable. Keep the old row
+# until a later run sees the replacement answering.
+update '
+  .status.Peer |= {j} |
+  .failed_links = [] |
+  .new_link_status = {"https://failed.example.ts.net/":"unreachable"}
+'
+run
+expect '.links.leaf | any(.environmentId == "failed") and
+        any(.environmentId == "failed.example.ts.net" and .status == "unreachable")' \
+  "pruned an old row when the replacement did not answer"
+update '(.links.leaf[] | select(.environmentId == "failed.example.ts.net")).status = "reachable"'
+run
+expect '.links.leaf | all(.environmentId != "failed") and any(.environmentId == "offline")' \
+  "did not retry leaf cleanup when the replacement was already reachable"
+
 # Let A reach B, but also make it ask for itself and a name outside discovery.
 # The leaf's T3 already has both peers, so only a mesh operation can mint now.
 update '
-  .status.Peer |= {a,b} |
+  .status.Peer = {
+    a: {DNSName:"fresh.example.ts.net.", Online:true, Tags:["tag:t3-sandbox"]},
+    b: {DNSName:"linked.example.ts.net.", Online:true, Tags:["tag:t3-sandbox"]}
+  } |
   .minted = [] |
   .mesh = {"fresh.example.ts.net":["linked.example.ts.net"]} |
+  .probe_timeouts = ["fresh.example.ts.net"] |
   .forged = {"fresh.example.ts.net":["fresh.example.ts.net","other.example.ts.net"]}
 '
 run
 expect '.minted == ["linked.example.ts.net"] and
         (.links["fresh.example.ts.net"] | any(.environmentId == "linked.example.ts.net"))' \
-  "mesh missed a reachable peer or minted for a name that the leaf did not send"
-update '.minted = []'
+  "mesh lost a result at the deadline or minted for a name that the leaf did not send"
+update '
+  .minted = [] |
+  .probe_timeouts = [] |
+  .links["fresh.example.ts.net"] += [
+    {environmentId:"old-mesh", urls:["https://linked.example.ts.net"], status:"unreachable"},
+    {environmentId:"offline-mesh", urls:["https://offline.example.ts.net"], status:"expired"}
+  ]
+'
 run
-expect '.minted == []' "mesh minted a new code for an existing reachable link"
+expect '.minted == [] and
+        (.links["fresh.example.ts.net"] | all(.environmentId != "old-mesh") and
+          any(.environmentId == "offline-mesh") and any(.environmentId == "linked.example.ts.net"))' \
+  "did not retry mesh cleanup, removed an offline peer, or minted for an existing link"
 
 # Refuse before minting even if the candidate can reach port 443.
 for serve in \
   '{"Web":{"linked.example.ts.net:443":{"Handlers":{"/":{},"/desktop":{}}}}}' \
   '{"AllowFunnel":{"linked.example.ts.net:8443":true}}' \
-  '{"Foreground":{"session":{"AllowFunnel":{"linked.example.ts.net:443":true}}}}'; do
+  '{"Foreground":{"session":{"AllowFunnel":{"linked.example.ts.net:443":true}}}}' \
+  '{"TCP":{"443":{"TCPForward":"127.0.0.1:5900"}}}' \
+  '{"Services":{"svc:desktop":{"TCP":{"443":{"HTTPS":true}}}}}'; do
   # shellcheck disable=SC2016 # A jq variable.
   update --argjson serve "$serve" '
     .serve = {"linked.example.ts.net":$serve} | .links["fresh.example.ts.net"] = []
@@ -108,7 +140,15 @@ for serve in \
   expect '.minted == [] and .links["fresh.example.ts.net"] == []' "minted while Serve or Funnel exposed an unsafe path"
 done
 
-# Refusal notices should be emitted only when a peer enters that state.
-update '.refused = ["fresh.example.ts.net"]'
-[[ -n $(run 2>&1) ]] || fail "an SSH refusal was silent"
-[[ -z $(run 2>&1) ]] || fail "an unchanged SSH refusal was logged again"
+# Each transport failure is reported on entry. Let a successful SSH call
+# clear the state before simulating the next failure.
+for error in 'Connection timed out during banner exchange' \
+  'tailnet policy does not permit you to SSH to this node'; do
+  # shellcheck disable=SC2016 # A jq variable.
+  update --arg error "$error" '.ssh_errors = {"fresh.example.ts.net":$error}'
+  out=$(run 2>&1)
+  [[ -n $out && $out != *$'\n'* ]] || fail "expected one SSH notice for $error"
+  [[ -z $(run 2>&1) ]] || fail "an unchanged SSH failure was logged again"
+  update 'del(.ssh_errors)'
+  [[ -z $(run 2>&1) ]] || fail "logged an SSH failure after recovery"
+done

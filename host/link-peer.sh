@@ -18,27 +18,42 @@ apply_link() {
 }
 
 prune_links() {
-  local links ids id
-  # An expired link can be renewed in place. Read it again so we don't remove
-  # a renewed row, or remove anything when no replacement actually answered.
-  links=$(list_links 2>/dev/null) && reachable "$1" "$links" || return 0
+  local ids id
   ids=$(jq -r --arg url "${1%/}" '
     .[] | select(.status != "reachable" and any(.urls[]; sub("/$"; "") == $url)) |
     .environmentId | select(type == "string" and length > 0 and (test("[[:cntrl:]]") | not))
-  ' <<<"$links") || return 0
+  ' <<<"$2") || return 0
   while IFS= read -r id; do
     [[ -n $id ]] || continue
     timeout 30 "$cli" environment unlink -- "$id" </dev/null >/dev/null 2>&1 || true
   done <<<"$ids"
 }
 
+prune_after_link() {
+  local links
+  # An expired link can be renewed in place. Read it again before pruning
+  # so only an answering replacement can supersede an older row.
+  if links=$(list_links 2>/dev/null) && reachable "$1" "$links"; then
+    prune_links "$1" "$links"
+  fi
+}
+
 mesh_probe() {
   local links dns
+  local -a unlinked=()
   links=$(list_links) || return
   jq -e 'type == "array"' <<<"$links" >/dev/null || return
+  # Visit existing links first, so timeouts probing denied peers cannot
+  # prevent cleanup from an earlier run that ran out of time.
   while IFS= read -r dns; do
     [[ -n $dns ]] || continue
-    reachable "https://$dns/" "$links" && continue
+    if reachable "https://$dns/" "$links"; then
+      prune_links "https://$dns/" "$links"
+    else
+      unlinked+=("$dns")
+    fi
+  done
+  for dns in "${unlinked[@]}"; do
     # shellcheck disable=SC2016 # DNS name is an argument to the inner Bash.
     if timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/443"' bash "$dns" 2>/dev/null; then
       printf '%s\n' "$dns"

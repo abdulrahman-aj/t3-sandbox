@@ -7,6 +7,8 @@ tailscale serve status --json | jq -e '
   select(type == "object") |
   [., (.Foreground // {} | .[])] |
   all(.[];
+    ((.TCP["443"].TCPForward // "") == "") and
+    ((.Services // {} | length) == 0) and
     (any(.AllowFunnel // {} | .[]; . == true) | not) and
     (any(.Web // {} | to_entries[] | select(.key | endswith(":443")) | .value.Handlers // {} | keys[]; . != "/") | not)
   )

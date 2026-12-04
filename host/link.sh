@@ -54,10 +54,10 @@ ssh_peer() {
     -o ForwardX11=no -o ClearAllForwardings=yes -o ConnectTimeout=10 -- "$command" 2>"$ssh_error" || status=$?
   case $status in
     255)
-      if grep -Eqi 'Permission denied|connection refused|tailnet policy.*(denies|denied)' "$ssh_error" &&
+      if grep -Eqi 'Permission denied|connection (refused|timed out)|tailnet policy.*(denies|denied|does not permit)' "$ssh_error" &&
         [[ ! -e $state/$peer ]]; then
         : >"$state/$peer"
-        echo "$peer: Tailscale SSH refused: add the SSH rule from host/tailnet-policy.md" >&2
+        echo "$peer: Tailscale SSH could not connect. Check that the sandbox is reachable and that the tailnet policy includes the SSH rule and port 22 from host/tailnet-policy.md." >&2
       fi ;;
     124) ;; # The remote operation may have used up its deadline.
     *) rm -f -- "$state/$peer" ;;
@@ -74,10 +74,13 @@ mint_code() {
 
 while IFS= read -r peer; do
   url=https://$peer/
-  reachable "$url" "$links" && continue
+  if reachable "$url" "$links"; then
+    prune_links "$url" "$links"
+    continue
+  fi
   code=$(mint_code "$peer") || continue
   if apply_link "$url" "$code"; then
-    prune_links "$url"
+    prune_after_link "$url"
   fi
 done <<<"$peers"
 
@@ -86,11 +89,14 @@ done <<<"$peers"
 peer_functions=$(<"$dir/link-peer.sh")
 probe_command=$peer_functions$'\n''mesh_probe'
 # shellcheck disable=SC2016 # Expanded by the sandbox's shell.
-link_command=$peer_functions$'\n''read -r url code && apply_link "$url" "$code" && prune_links "$url"'
+link_command=$peer_functions$'\n''read -r url code && apply_link "$url" "$code" && prune_after_link "$url"'
 while IFS= read -r source_peer; do
   others=$(printf '%s\n' "$peers" | awk -v self="$source_peer" '$0 != self')
   [[ -n $others ]] || continue
-  candidates=$(ssh_peer "$source_peer" "$probe_command" <<<"$others") || continue
+  probe_status=0
+  candidates=$(ssh_peer "$source_peer" "$probe_command" <<<"$others") || probe_status=$?
+  # The probe prints names as it goes. Keep completed results on a deadline.
+  ((probe_status == 0 || probe_status == 124)) || continue
   # A sandbox can only request names we sent. Its word about reachability
   # never changes tailnet policy, which also applies when it redeems a code.
   while IFS= read -r peer; do

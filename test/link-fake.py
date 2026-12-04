@@ -38,8 +38,8 @@ if tool == "tailscale":
             sys.exit(2)
 elif tool == "ssh":
     peer = args[0].removeprefix("agent@")
-    if peer in state.get("refused", []):
-        print("Permission denied", file=sys.stderr)
+    if error := state.get("ssh_errors", {}).get(peer):
+        print(error, file=sys.stderr)
         sys.exit(255)
     stdin = sys.stdin.read()
     home = root / "sandbox"
@@ -49,6 +49,8 @@ elif tool == "ssh":
     )
     if stdin and " " not in stdin:
         print(*state.get("forged", {}).get(peer, []), sep="\n")
+        if peer in state.get("probe_timeouts", []):
+            sys.exit(124)
     sys.exit(result.returncode)
 elif tool == "curl":
     emit({"environmentId": node})
@@ -76,7 +78,8 @@ elif tool == "t3":
                 sys.exit(1)
             peer = url.removeprefix("https://").rstrip("/")
             links[:] = [row for row in links if row["environmentId"] != peer]
-            links.append({"environmentId": peer, "urls": [url], "status": "reachable"})
+            status = state.get("new_link_status", {}).get(url, "reachable")
+            links.append({"environmentId": peer, "urls": [url], "status": status})
             save()
         case ["environment", "unlink", "--", environment]:
             links[:] = [row for row in links if row["environmentId"] != environment]
