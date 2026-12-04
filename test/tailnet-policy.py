@@ -6,8 +6,9 @@ snippets the user pastes can't contradict each other. The model knows three
 kinds of device: YOUR_LOGIN's, one of another member invited to the tailnet,
 and one tagged tag:t3-sandbox. It checks the base policy, the base policy
 with the SSH section, with the mesh section and with both, each in its
-grants and its acls form, plus what must hold however the snippets change:
-only your devices reach the desktop and SSH, the sandbox never reaches
+grants and its acls form, with the rule the guide gives in place of the
+default allow-everything one, plus what must hold however the snippets
+change: only your devices reach the desktop and SSH, the sandbox never reaches
 another sandbox's SSH or desktop, and you reach both T3 and the desktop.
 Usage: tailnet-policy.py POLICY_MD
 """
@@ -76,19 +77,25 @@ def with_mesh(objs, mesh, failed):
     return [o for o in objs if o not in replaced] + mesh
 
 
+def port(p):
+    """A rule's port, from "tcp:443", "443" or "*"; None for any port."""
+    p = p.rsplit(":", 1)[-1]
+    return None if p == "*" else int(p)
+
+
 def rules(objs, form):
     """(source selectors, destination selector, port) for each rule of FORM."""
     out = []
     for o in objs:
         if form == "grants" and kind(o) == "grant":
-            out += [(set(o["src"]), d, int(p.split(":")[1])) for d in o["dst"] for p in o["ip"]]
+            out += [(set(o["src"]), d, port(p)) for d in o["dst"] for p in o["ip"]]
         elif form == "acls" and kind(o) == "acl" and o["action"] == "accept":
-            out += [(set(o["src"]), d.rsplit(":", 1)[0], int(d.rsplit(":", 1)[1])) for d in o["dst"]]
+            out += [(set(o["src"]), d.rsplit(":", 1)[0], port(d)) for d in o["dst"]]
     return out
 
 
 def reaches(rs, src, dst, port):
-    return any(MATCHES[src] & s and dst in MATCHES and d in MATCHES[dst] and p == port for s, d, p in rs)
+    return any(MATCHES[src] & s and dst in MATCHES and d in MATCHES[dst] and p in (None, port) for s, d, p in rs)
 
 
 def ssh_as(objs, rs, src, user):
@@ -121,6 +128,16 @@ def run_tests(objs, rs, label):
 def main():
     sec = snippets(open(sys.argv[1]).read())
     failed = []
+    # The guide's replacement for the default allow-everything rule is part
+    # of the base policy, so the checks below cover it. Narrowing only that
+    # rule's source, which the guide warns against, must fail them.
+    members = [o for o in sec["base"] if kind(o) in ("grant", "acl") and o["src"] == ["autogroup:member"]
+               and all(d.startswith("autogroup:member") for d in o["dst"])]
+    if {kind(o) for o in members} != {"grant", "acl"}:
+        failed.append("the guide has no grant and acl in place of the allow-everything rule")
+    narrowed = sec["base"] + [{"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]}]
+    if not reaches(rules(narrowed, "grants"), OTHER, TAG, 8443):
+        failed.append("the model misses the leak of an allow-everything rule with only its source narrowed")
     ssh = with_ssh(sec["base"], sec["ssh"], failed)
     variants = {
         "base": sec["base"],

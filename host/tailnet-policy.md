@@ -35,10 +35,19 @@ the login you sign in to Tailscale with (an email):
    Tailscale then rejects any save that stops you reaching T3 or the desktop, or that lets the sandbox reach your
    devices on ports 22 (SSH), 443 (HTTPS) or 445 (Windows file sharing), or another sandbox's SSH, desktop or T3.
    That catches the usual leak: a rule with "src": ["*"] that allows those ports, like the default policy's
-   allow-everything rule, since "*" includes tagged devices. If saving fails on the test, narrow that rule, for
-   example to "autogroup:member", and give any other tags that relied on it their own rules. The test checks only
-   those ports, so keep tag:t3-sandbox, and "*", out of rules' sources for any port, except as the mesh below
-   allows, and keep other people's logins out of rules for the desktop's port.
+   allow-everything rule, since "*" includes tagged devices. If saving fails on the test, replace that rule with
+   one between people's own devices, which leaves tagged devices out as both source and destination. In "grants":
+
+       {"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]},
+
+   or, with "acls":
+
+       {"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]},
+
+   and give any other tags that relied on it their own rules. Narrowing only its source isn't enough: a destination
+   of "*" still includes the sandbox, so everyone invited to your tailnet would reach its desktop. The tests check
+   only some ports, so keep tag:t3-sandbox, and "*", out of other rules' sources and destinations for any port,
+   except as the snippets here allow, and keep other people's logins out of rules for the desktop's port.
 
 Then run `t3-sandbox up` again. A sandbox that already joined untagged asks you to log it in once more, to apply
 the tag.
