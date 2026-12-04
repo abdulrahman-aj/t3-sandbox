@@ -31,6 +31,6 @@ case "$1 $2" in
     ;;
   'config get') if [[ -f $T3_TEST_INCUS_STATE/config/$4 ]]; then cat "$T3_TEST_INCUS_STATE/config/$4"; fi ;;
   'network create' | 'network set' | 'profile show' | 'profile get' | 'profile edit') ;;
-  'config device' | 'start test-sandbox' | 'exec test-sandbox' | 'file push') ;;
+  'config device' | 'start test-sandbox' | 'exec test-sandbox' | 'exec --force-interactive' | 'file push') ;;
   *) echo "Unexpected fake Incus request: $*" >&2; exit 2 ;;
 esac
