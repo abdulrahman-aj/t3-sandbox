@@ -174,8 +174,9 @@ still sets it gets a notice to delete the line.
 
 `T3_SANDBOX_AGENT_CONFIG` is kept current. Every `up` and the nightly update fetch the clone, fast-forward its
 default branch, run `make install` again and re-link the sandbox's skills. A clone with uncommitted changes to
-tracked files, commits of its own or another branch checked out is left as it is. That and any failure show in
-`t3-sandbox doctor` as `info`, never as a failure; a failed install is retried on the next run. `up` with an empty
+tracked files, commits of its own or another branch checked out is left as it is, and a clone of another repo
+than the setting's is never installed. That and any failure, a failed clone included, show in `t3-sandbox doctor`
+as `info`, never as a failure, so `up` still finishes; a failed install is retried on the next run. `up` with an empty
 `T3_SANDBOX_AGENT_CONFIG` turns the nightly refresh off until an `up` sets it again.
 
 The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
