@@ -76,7 +76,8 @@ Arch leaves optional. After `make install`, zsh needs `fpath+=(~/.local/share/zs
 
 ## Set up
 
-Needs Tailscale, `gh` logged in and a Git identity on the host. The tailnet needs MagicDNS and HTTPS certificates
+Needs KVM (hardware virtualization turned on, so `/dev/kvm` exists), Tailscale, `gh` logged in and a Git identity
+on the host. The tailnet needs MagicDNS and HTTPS certificates
 turned on (admin console → DNS), because T3 links only over HTTPS.
 
 Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for what needs you:
@@ -341,15 +342,15 @@ Memory, CPUs and CPU priority have [limits](#limits) you can change. Deferred de
 
 ### VMs in the sandbox
 
-Off by default. With `T3_SANDBOX_VMS=1`, `t3-sandbox up` passes the host's `/dev/kvm`, `/dev/vsock` and
-`/dev/vhost-vsock` into the sandbox, so agents can run QEMU with KVM or Incus VMs, such as this repo's host tests.
-QEMU needs only `/dev/kvm`. Incus also needs the two vsock devices to talk to its agent in each VM. Unset it and
-run `up` again to remove them. Incus adds and removes devices in a running sandbox, so neither direction restarts
-it. VMs that are already running keep their devices until they stop. Incus in the sandbox looks for KVM only when
-it starts, so if it was already running, restart it there with `sudo systemctl restart incus`.
+`t3-sandbox up` passes the host's `/dev/kvm`, `/dev/vsock` and `/dev/vhost-vsock` into every sandbox, so agents can
+run QEMU with KVM or Incus VMs, such as this repo's host tests. QEMU needs only `/dev/kvm`. Incus also needs the two
+vsock devices to talk to its agent in each VM. The `agent` user is in the sandbox's `kvm` group, which owns the
+devices after each boot, and `up` and `doctor` check that T3's agents can open them. Incus in the sandbox looks for
+KVM only when it starts, so if it was already running, restart it there with `sudo systemctl restart incus`.
 
 The host needs hardware virtualization turned on, so that `/dev/kvm` exists; `up` stops with a message if it
-doesn't. The KVM code in the host's kernel then becomes reachable from the sandbox. KVM escapes are rare, and the
+doesn't. That rules out most cloud VMs without nested virtualization. On a sandbox set up before VMs were always on,
+the first `up` adds `agent` to the `kvm` group and restarts the agent's user manager, which restarts T3 once. The KVM code in the host's kernel then becomes reachable from the sandbox. KVM escapes are rare, and the
 sandbox already shares the host's kernel, so this adds to the kernel code an agent can reach without changing the
 kind of risk.
 

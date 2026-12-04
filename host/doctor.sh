@@ -70,17 +70,11 @@ fi
 # Two days, so one missed night (host off) doesn't fail it.
 check "Updated in the last two days" "${fix}t3-sandbox update" \
   incus exec "$name" -- sh -c 'find /var/lib/t3-sandbox-updated -mmin -2880 2>/dev/null | grep -q .'
-# Opening each device read-write is what QEMU and Incus do first, and fails if
-# the node is missing or the container's device rules deny it.
-if [[ ${T3_SANDBOX_VMS:-} == 1 ]]; then
-  # shellcheck disable=SC2016 # expanded in the sandbox
-  check "VMs are on: KVM and vsock work for T3's agents" \
-    "${fix}T3_SANDBOX_VMS=1 t3-sandbox up, then incus restart $(printf %q "$name")" \
-    as_service 'for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
-else
-  check "VMs are off: no KVM in the sandbox" "${fix}T3_SANDBOX_VMS= t3-sandbox up" \
-    incus exec "$name" -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
-fi
+# Under the agent's user manager, as T3's agents run, and with the group that
+# the sandbox's boot gives the devices (host/create.sh runs the same check).
+# shellcheck disable=SC2016 # expanded in the sandbox
+check "KVM and vsock work for T3's agents" "${fix}t3-sandbox up" \
+  as_service 'id -nG | grep -qw kvm && for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 # Retries because the service polls: a sandbox that just started waits up to
 # 30 seconds. WHO and WHAT are the first and sixth columns.
 # shellcheck disable=SC2329 # run by check

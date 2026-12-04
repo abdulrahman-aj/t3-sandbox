@@ -200,6 +200,8 @@ fi
 [[ $(in_vm incus config get test-sandbox user.t3-sandbox.version) == 0.0.1 ]] ||
   { echo "a failed up recorded its version as applied" >&2; exit 1; }
 
+fail() { echo "FAIL $*" >&2; exit 1; }
+
 echo "== update checks"
 # What the trays show (t3-sandbox _status) and doctor's info lines, for an
 # installed version given as $2, with the cache in $1. A proxy that refuses
@@ -230,11 +232,9 @@ expect "doctor, an unreachable GitHub" "$(doctor_infos 0.0.1 "${unreachable[@]}"
 # doctor shows the lines first, even for a sandbox that doesn't exist.
 out=$(in_vm bash "$share/host/doctor.sh" no-sandbox claude 0.0.1 2>&1) && { echo "doctor passed with no sandbox" >&2; exit 1; }
 [[ $out == info* && $out == *FAIL* ]] || { echo "FAIL doctor with no sandbox printed: $out" >&2; exit 1; }
-# T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
+# KVM: create.sh passed the devices in, and its own check passed. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.
-in_vm bash "$share/host/vms.sh" test-sandbox 1
-in_vm bash "$share/host/vms.sh" test-sandbox 1
 in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
 # Its arguments run a shell command, given last, as the agent user.
 vms_work() {
@@ -243,18 +243,32 @@ vms_work() {
   "$@" 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 }
 as_agent() { in_vm incus exec test-sandbox -- su - agent -c "$1"; }
-vms_work as_agent
+as_agent_service() { as_agent "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$1")"; }
+restart_sandbox() {
+  in_vm incus restart test-sandbox
+  in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
+  in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+}
+vms_work as_agent_service
+# A sandbox from before VMs were always on: agent isn't in the kvm group, and
+# after a boot the devices are 0660 group kvm, so T3's agents can't use them.
+# up repairs that without a restart of the sandbox.
+in_vm incus exec test-sandbox -- gpasswd -d agent kvm >/dev/null
+restart_sandbox
+if as_agent_service 'exec 3<>/dev/kvm' 2>/dev/null; then fail "T3's agents opened /dev/kvm without the kvm group"; fi
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+vms_work as_agent_service
+# T3 and its agents know they're in a sandbox.
+# shellcheck disable=SC2016 # expanded in the sandbox
+as_agent '[ "$T3_SANDBOX" = 1 ]' || fail "a login lacks T3_SANDBOX"
+# shellcheck disable=SC2016 # expanded in the sandbox
+as_agent 'pid=$(systemctl --user show -p MainPID --value t3code.service) && tr "\0" "\n" </proc/$pid/environ | grep -qx T3_SANDBOX=1' ||
+  fail "T3's process lacks T3_SANDBOX"
 # Booting resets the devices' modes and owners. Checked from a login and from
 # the agent's user manager, which T3 and its agents run under.
-in_vm incus restart test-sandbox
-in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
-in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+restart_sandbox
 vms_work as_agent
-as_agent_service() { as_agent "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$1")"; }
 vms_work as_agent_service
-in_vm bash "$share/host/vms.sh" test-sandbox ''
-in_vm bash "$share/host/vms.sh" test-sandbox ''
-in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 # The sandbox reaches the internet through its bridge's DNS, but not the
 # host (through its bridge or its LAN address), the LAN (the VM's router) or
 # another sandbox. Each target must be reachable from elsewhere, or a pass
@@ -278,7 +292,6 @@ lan=$(in_vm ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) if ($i == 
 router=$(in_vm ip -4 route show default | awk '{ print $3; exit }')
 # shellcheck disable=SC2016 # expanded by awk
 sandbox=$(in_vm incus exec test-sandbox -- ip -4 -o addr show eth0 | awk '{ sub(/\/.*/, "", $4); print $4 }')
-fail() { echo "FAIL $*" >&2; exit 1; }
 # Whether container $1 opens a TCP connection to address $2.
 # shellcheck disable=SC2016 # expanded by the container's bash
 connects() { in_vm incus exec "$1" -- timeout 5 bash -c ': <>"/dev/tcp/${0%:*}/${0##*:}"' "$2" 2>/dev/null; }

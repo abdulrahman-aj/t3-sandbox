@@ -12,6 +12,18 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 settings=("${3-}" "${4-}" "${5-}")
 agents=${6-}
 
+# Checked before anything changes. The host's Incus loads vhost_vsock (and
+# with it /dev/vsock) when it starts, if /dev/kvm exists then.
+if [[ ! -c /dev/kvm ]]; then
+  echo "t3-sandbox needs /dev/kvm on this host: turn on hardware virtualization (VT-x or AMD-V) in the firmware" \
+    "and load the kvm_intel or kvm_amd module" >&2
+  exit 1
+fi
+if [[ ! -c /dev/vsock || ! -c /dev/vhost-vsock ]]; then
+  echo "t3-sandbox needs /dev/vsock and /dev/vhost-vsock on this host: sudo modprobe vhost_vsock" >&2
+  exit 1
+fi
+
 # The sandbox gets a bridge of its own, so the ACL that keeps it off the host
 # and LAN applies to nothing else. On the bridge, not the sandbox's NIC: a
 # NIC's ACL rejects DNS to the bridge on Incus 6.0.4 (Debian 13's), while the
@@ -78,6 +90,22 @@ if [[ $'\n'$devices == *$'\neth0:'* ]]; then
   echo "Remove it (incus config device remove $name eth0), then run up again." >&2
   exit 1
 fi
+# What nested VMs need. QEMU needs only kvm. Incus in the sandbox also needs
+# vsock and vhost-vsock for its VM agent: it refuses to run VMs without
+# /dev/vsock and fails to start one without /dev/vhost-vsock. vhost-net is
+# left out: without it QEMU does networking in userspace, slower but working.
+# security.nesting, which Incus inside also needs, is already on for Docker
+# (profile.yaml). Incus hot-plugs them into a running sandbox. The names keep
+# the vms- prefix from when VMs were optional, so older sandboxes keep theirs,
+# and a device the user added themselves is never touched.
+for dev in kvm vsock vhost-vsock; do
+  [[ $'\n'$devices == *$'\nvms-'$dev:[[:space:]]* ]] && continue
+  # 0666 until the sandbox next boots, when its udev rules make kvm and
+  # vhost-vsock 0660 group kvm (provision.sh puts agent in it). Not required:
+  # if the host loses the device (virtualization turned off in the firmware),
+  # the sandbox still starts, and `up` says what's wrong.
+  incus config device add "$name" "vms-$dev" unix-char source="/dev/$dev" path="/dev/$dev" mode=0666 required=false >/dev/null
+done
 # Re-provisioning a stopped sandbox needs it running.
 # CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.
 state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { print $2 }')
@@ -99,3 +127,14 @@ tz=$(readlink /etc/localtime | sed -n 's|.*/zoneinfo/||p' || true)
 incus exec "$name" -- ln -sf "/usr/share/zoneinfo/${tz:-Etc/UTC}" /etc/localtime
 incus exec "$name" -- bash "$dest/provision.sh"
 incus exec "$name" -- su - agent -c "bash $dest/provision-user.sh $(printf %q "$agents")"
+
+# Under the agent's user manager, where T3 and its agents run with the groups
+# it started with, so this holds after the sandbox restarts, not only for a
+# fresh login. Opening each device read-write is what QEMU and Incus do
+# first. doctor.sh runs the same check.
+# shellcheck disable=SC2016 # expanded in the sandbox
+kvm='id -nG | grep -qw kvm && for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+if ! incus exec "$name" -- su - agent -c "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$kvm")"; then
+  echo "T3's agents in $name can't use /dev/kvm and vsock; restarting it may help: incus restart $name" >&2
+  exit 1
+fi

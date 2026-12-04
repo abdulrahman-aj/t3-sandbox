@@ -7,9 +7,9 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   start handling untrusted input. Revisit mise's trust of every config under `/home/agent` then too: a cloned
   repo's `mise.toml` can then run commands (hooks, env scripts) without asking.
 - [ ] **Kernel boundary.** A container shares the host's kernel. That's fine against agent mistakes and weaker
-  against deliberate prompt injection. `T3_SANDBOX_VMS=1` adds the host's KVM code to what the sandbox can reach.
-  `--vm` gives a real boundary at the cost of memory that grows to its cap and stays there; `T3_SANDBOX_VMS` would
-  then need nested KVM on the host (the `nested` parameter of `kvm_intel` or `kvm_amd`).
+  against deliberate prompt injection. Every sandbox gets `/dev/kvm`, which adds the host's KVM code to what the
+  sandbox can reach. `--vm` gives a real boundary at the cost of memory that grows to its cap and stays there; VMs in
+  the sandbox would then need nested KVM on the host (the `nested` parameter of `kvm_intel` or `kvm_amd`).
 - [ ] **Availability.** The sandbox is down while the host is off or booted into another OS. A hosted VM fixes that for
   a monthly fee.
 - [ ] **macOS hosts.** Incus is Linux-only. Colima's `--runtime incus` runs it in a small VM that the macOS `incus`

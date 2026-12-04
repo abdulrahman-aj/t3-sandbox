@@ -251,6 +251,36 @@ function Sync-WslConfig([int]$ramGiB) {
   }
 }
 
+# Whether the distro has /dev/kvm, which `t3-sandbox up` needs.
+function Test-DistroKvm {
+  $ErrorActionPreference = 'Continue'
+  & $wsl -d $distro -u root --exec test -c /dev/kvm 2>$null
+  $LASTEXITCODE -eq 0
+}
+
+# WSL gives the distro /dev/kvm only with nestedVirtualization=true
+# (Sync-WslConfig), and only once a `wsl --shutdown` or a Windows restart
+# applies it. The shutdown stops every distro, so it's asked first, as for
+# the WSL install. Returns whether `up` may run: it never runs without KVM.
+function Confirm-Kvm {
+  if (Test-DistroKvm) { return $true }
+  $running = Get-RunningDistro
+  $which = if ($null -eq $running) { 'every running distro' } else { "every running distro ($($running -join ', '))" }
+  Write-Host "    The distro has no /dev/kvm yet. WSL turns on nested virtualization only after ``wsl --shutdown``, which stops $which."
+  if ((Read-Answer 'Run wsl --shutdown now? [y/N]') -notmatch '^[yY]') {
+    Write-Host ''
+    Write-Host 'Setup stopped before `t3-sandbox up`. Run `wsl --shutdown` (or restart Windows), then run setup again; it picks up where it stopped.'
+    return $false
+  }
+  Invoke-Native $wsl --shutdown | Out-Null
+  # The shutdown also stopped the distro that the boot task keeps running.
+  if (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue) {
+    if (-not (Invoke-BootTask)) { Write-Warning "The start-at-boot task couldn't start the distro again; see $dir\keep-running.log." }
+  }
+  if (Test-DistroKvm) { return $true }
+  throw 'The distro still has no /dev/kvm after `wsl --shutdown`. Check that .wslconfig has nestedVirtualization=true under [wsl2] and that virtualization is on in the firmware.'
+}
+
 # Runs distro-setup.sh, which also upgrades the package.
 function Install-Distro {
   Write-Step 'Setting up the distro'
@@ -307,8 +337,10 @@ function Install-PackageOnly {
   Install-Distro
   Register-Tray
   if (-not $SetupOnly) {
-    Write-Step 'Running t3-sandbox up'
-    Invoke-Distro agent t3-sandbox up
+    if (Confirm-Kvm) {
+      Write-Step 'Running t3-sandbox up'
+      Invoke-Distro agent t3-sandbox up
+    }
     if (-not (Test-Admin)) { Invoke-Tray }
   }
   $script:packageOnly = $true
@@ -530,6 +562,7 @@ function Install-Sandbox {
   }
 
   if (-not $SetupOnly) {
+    if (-not (Confirm-Kvm)) { return }
     Write-Step 'Running t3-sandbox up'
     Invoke-Distro agent t3-sandbox up
     Write-Host ''

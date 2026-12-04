@@ -25,7 +25,12 @@ if [[ -n $config && -f $config ]]; then
     line=${line%$'\r'}
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
     key=${line%%=*} value=${line#*=}
-    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|VMS|MEMORY|CPUS|CPU_PRIORITY|STAY_AWAKE|AGENTS)$ ]]; then
+    # VMs are always on now, so an older config's switch has nothing to do.
+    if [[ $key == T3_SANDBOX_VMS ]]; then
+      echo "t3-sandbox: line $n of $config: T3_SANDBOX_VMS is no longer needed (VMs are always on); delete it" >&2
+      continue
+    fi
+    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|MEMORY|CPUS|CPU_PRIORITY|STAY_AWAKE|AGENTS|SSH|MESH)$ ]]; then
       echo "t3-sandbox: ignored line $n of $config: not a known NAME=value setting" >&2
       continue
     fi
@@ -73,10 +78,13 @@ Usage: t3-sandbox COMMAND [ARG]
 
 Settings, in the environment or ~/.config/t3-sandbox/config (see the README):
 T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE, T3_SANDBOX_IMAGE,
-T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_VMS (1 lets agents run VMs),
-T3_SANDBOX_MEMORY (16GiB), T3_SANDBOX_CPUS (all), T3_SANDBOX_CPU_PRIORITY (low),
+T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_MEMORY (16GiB, or less on a smaller host),
+T3_SANDBOX_CPUS (all), T3_SANDBOX_CPU_PRIORITY (low),
 T3_SANDBOX_STAY_AWAKE (0 lets the host sleep when idle),
-T3_SANDBOX_AGENTS (default: $agents).
+T3_SANDBOX_AGENTS (default: $agents),
+T3_SANDBOX_SSH (1 lets your devices Tailscale-SSH in as agent),
+T3_SANDBOX_MESH (1 lets other sandboxes reach this one's T3).
+SSH and MESH also need their tailnet policy blocks (host/tailnet-policy.md).
 
 Limits: t3-sandbox limits [reset] [memory=SIZE] [cpus=N|all] [priority=low|normal]
 USAGE
@@ -100,6 +108,13 @@ case $cmd in
   up)
     # Before anything changes, so a typo doesn't cost a full provisioning pass.
     bash "$root/host/stay-awake.sh" check "${T3_SANDBOX_STAY_AWAKE:-}"
+    # Agents run VMs (host tests, QEMU) in every sandbox, so there's no
+    # sandbox without KVM; host/create.sh passes it in.
+    if [[ ! -c /dev/kvm ]]; then
+      echo "t3-sandbox needs /dev/kvm on this host: turn on hardware virtualization (VT-x or AMD-V) in the" \
+        "firmware and load the kvm_intel or kvm_amd module" >&2
+      exit 1
+    fi
     ((${#agent_list[@]})) || { echo "T3_SANDBOX_AGENTS: name at least one agent" >&2; exit 1; }
     for agent in "${agent_list[@]}"; do
       case $agent in
@@ -112,10 +127,10 @@ case $cmd in
     # group, which a NixOS rebuild grants before the shell has it.
     as_incus incus network show incusbr0 >/dev/null 2>&1 || sudo bash "$root/host/setup.sh" "$USER" "$pool_size"
     as_incus bash "$root/host/create.sh" "$name" "$image" "${settings[@]}" "$agents"
-    as_incus bash "$root/host/vms.sh" "$name" "${T3_SANDBOX_VMS:-}"
     as_incus bash "$root/host/stay-awake.sh" set "$name" "${T3_SANDBOX_STAY_AWAKE:-}"
     # An argument, not the environment, which sudo resets in as_incus.
-    as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
+    as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}" "${T3_SANDBOX_SSH:-}" \
+      "${T3_SANDBOX_MESH:-}"
     as_incus bash "$root/host/sign-ins.sh" "$name" "$agents" up "$PATH"
     as_incus "${pair[@]}"
     # Last, so it records only an up that succeeded: the trays and doctor

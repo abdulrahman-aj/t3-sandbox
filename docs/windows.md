@@ -9,7 +9,7 @@ A PC that dual-boots Linux and Windows has no sandbox while it runs Windows. Thi
 requirements:
 
 1. Setup on a new Windows machine takes one command and as few manual steps as the platform allows.
-2. Agents can run VMs inside it, as `T3_SANDBOX_VMS=1` allows on Linux.
+2. Agents can run VMs inside it, as on Linux.
 3. The user games on the same machine, so the sandbox's share of CPU and memory can be lowered quickly, any time.
 
 The Windows sandbox is a second sandbox, separate from the one on the Linux boot. It has its own disk, provider
@@ -23,7 +23,7 @@ October 2025. The installer refuses to run there.
 ## Architecture
 
 WSL2 runs a dedicated Debian 13 distro named `t3-sandbox`. Inside it, the deb package from the signed apt repo runs
-as on a Linux host: Incus, the sandbox container, snapshots, the capped storage pool, the LAN block, `T3_SANDBOX_VMS`,
+as on a Linux host: Incus, the sandbox container, snapshots, the capped storage pool, the LAN block, KVM,
 `limits` and `doctor`. The Windows side is a PowerShell installer, WSL settings and a small `t3-sandbox` command for
 PowerShell.
 
@@ -43,8 +43,8 @@ The Linux scripts needed a few changes for a host that isn't on the tailnet itse
   pointing to `powercfg /requests` instead.
 - `connect.sh` copies the host's Git identity and `gh` token into the sandbox. A fresh distro has neither, so the
   installer seeds them (below).
-- `T3_SANDBOX_VMS` and `T3_SANDBOX_NAME` must live in the distro's `~/.config/t3-sandbox/config`, not just the
-  environment of the first `up`. Otherwise a later `up` removes the VM devices.
+- `T3_SANDBOX_NAME` must live in the distro's `~/.config/t3-sandbox/config`, not just the environment of the first
+  `up`. Otherwise a later `up` makes a second sandbox under the default name.
 
 Rejected:
 
@@ -87,7 +87,7 @@ disk on another drive, pass `-Location`:
 | Merge `.wslconfig` (see below) and report what changed. If WSL is running, the changes wait for the next restart, because applying them needs `wsl --shutdown`, which stops every distro | script |
 | `wsl --install -d Debian --name t3-sandbox --no-launch`, with `--location` if the user passes a drive | script |
 | As root (`windows/distro-setup.sh`): write `/etc/wsl.conf` (systemd on; interop, Windows PATH and automount off; default user `agent`), add the `eth0` MTU unit (see [Networking](#networking-and-the-lan-block)), add the apt repo, install or upgrade the package (it brings `sudo`, `git` and `gh`), create user `agent` with passwordless sudo | script |
-| Write the distro's `~/.config/t3-sandbox/config`: `T3_SANDBOX_NAME=<computer>-win-sandbox`, and `T3_SANDBOX_VMS=1` if `/dev/kvm` exists, unless the file already sets them | script |
+| Write the distro's `~/.config/t3-sandbox/config`: `T3_SANDBOX_NAME=<computer>-win-sandbox`, unless the file already sets it. Remove the `T3_SANDBOX_VMS=1` line that older versions wrote | script |
 | `wsl --terminate t3-sandbox` while a `wsl.conf` change waits for a restart, so systemd and the default user take effect. A marker, written just before the file, records the distro's PID 1, so a retry after a failed run still restarts it | script |
 | Copy the Windows user's Git name, email and `gh auth token` into the distro if they exist | script |
 | Type a Git name and email if neither Windows nor the distro has them, since `up` refuses to give the sandbox an empty identity | **user**, only if needed |
@@ -95,6 +95,7 @@ disk on another drive, pass `-Location`:
 | Put `t3-sandbox.cmd` on the user's PATH. It handles `uninstall-windows` itself and forwards everything else to `wsl.exe -d t3-sandbox --exec t3-sandbox %*` | script |
 | Start the tray icon (`windows/tray.ps1`) at each logon, from the user's `Run` registry key, and restart it after setup. It runs under `conhost.exe --headless`, so no console window shows even when Windows Terminal is the default console | script |
 | Register the start-at-boot task and start it (see below) | script |
+| Check that the distro has `/dev/kvm`, which `up` requires. WSL applies `nestedVirtualization=true` only after `wsl --shutdown`, which stops every distro, so without KVM setup names the running distros and asks to run it, then restarts the boot task. If the answer is no, setup stops before `up` and says to run `wsl --shutdown` and setup again | script, **user** only if needed |
 | Run `t3-sandbox up` | script |
 | Sign in to Tailscale, then the agent providers, as on Linux | **user** |
 

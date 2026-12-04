@@ -49,8 +49,15 @@ if [[ ! -e /etc/docker/daemon.json ]]; then
   systemctl reload docker
 fi
 
+# kvm: each time the sandbox boots, Ubuntu's udev and tmpfiles rules make
+# /dev/kvm and /dev/vhost-vsock 0660 group kvm (host/create.sh passes them in).
+regrouped=
 if ! id "$user" >/dev/null 2>&1; then
-  useradd --create-home --shell /bin/bash --groups sudo,docker "$user"
+  useradd --create-home --shell /bin/bash --groups sudo,docker,kvm "$user"
+elif [[ " $(id -nG "$user") " != *" kvm "* ]]; then
+  # A sandbox from before VMs were always on, where useradd was skipped.
+  usermod -aG kvm "$user"
+  regrouped=1
 fi
 # Full permission inside the sandbox so agents never stop to ask; the
 # container is the boundary. sudo keeps Ubuntu's secure_path: the agent's
