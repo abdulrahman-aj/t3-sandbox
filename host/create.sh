@@ -129,7 +129,12 @@ incus config set "$name" environment.BASH_ENV "$dest/path.sh"
 tz=$(readlink /etc/localtime | sed -n 's|.*/zoneinfo/||p' || true)
 incus exec "$name" -- ln -sf "/usr/share/zoneinfo/${tz:-Etc/UTC}" /etc/localtime
 incus exec "$name" -- bash "$dest/provision.sh"
-incus exec "$name" -- su - agent -c "bash $dest/provision-user.sh $(printf %q "$agents")"
+# The host's /dev/null prevents Incus config reads from hanging on an open
+# pipe. A forced PTY gives the container its own stdin, so redirect it there
+# too. Prompts get EOF while mise can redraw on the terminal.
+user_exec_flags=()
+if [[ -t 1 && -t 2 ]]; then user_exec_flags+=(--force-interactive); fi
+incus exec "${user_exec_flags[@]}" "$name" -- su - agent -c "bash $dest/provision-user.sh $(printf %q "$agents") </dev/null"
 
 # Under the agent's user manager, where T3 and its agents run with the groups
 # it started with, so this holds after the sandbox restarts, not only for a
