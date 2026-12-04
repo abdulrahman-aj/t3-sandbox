@@ -122,6 +122,12 @@ work it forwarded through a link go further than that link's access allows, so a
 thread from delegating again. Pairing stays manual: nothing hands out pairing codes, so a code you pasted is still
 the only way into a sandbox's T3.
 
+Those links are for delegation. To compare and change settings across sandboxes, also pair your T3 app with each
+sandbox directly: in Settings → Environments, add a code from `t3-sandbox pair` on that sandbox's host. T3's
+settings pages show only environments the app connects to directly, so they leave out a sandbox reached only
+through another server's link. With the "All environments" scope, an edit reaches every directly paired sandbox,
+and a setting that differs between them shows as Mixed.
+
 Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
 would sign one machine out. The OpenCode Go key is a fixed API key, so `up` copies this host's into the sandbox if
 this host has one.
