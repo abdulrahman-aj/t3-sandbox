@@ -111,6 +111,10 @@ else
   echo "FAIL  Couldn't check whether the agents are told they're in the sandbox (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
   failed=1
 fi
+# The agent config's refresh (agent-config.sh), for information: one that's
+# behind isn't a broken sandbox.
+out=$(as_agent 'cat ~/.local/state/t3-sandbox/agent-config-status 2>/dev/null')
+[[ -z $out ]] || echo "info  Your agent config isn't current: ${out//$'\n'/; }  ->  ${fix}t3-sandbox up retries"
 # The agents' sign-ins, for information: they never fail doctor.
 bash "$(dirname "$0")/sign-ins.sh" "$name" "$agents" doctor
 

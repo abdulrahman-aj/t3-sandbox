@@ -78,19 +78,9 @@ as_agent "git config --global user.email $(printf %q "$git_email")"
 
 # Optional personal agent instructions and skills: a GitHub repo (owner/name)
 # whose `make install` deploys them, as on your other machines. Cloned with
-# the GitHub login above, so it may be private.
-if [[ -n $agent_config ]]; then
-  as_agent "[ -d ~/agent-config ] || gh repo clone $(printf %q "$agent_config") ~/agent-config"
-  # An existing clone of another repo would otherwise be installed silently.
-  # Its origin by URL: gh repo view alone may pick an upstream remote. A
-  # separate step, so a missing origin fails here instead of gh falling back
-  # to the current directory.
-  origin=$(as_agent 'git -C ~/agent-config remote get-url origin')
-  cloned=$(as_agent "gh repo view $(printf %q "$origin") --json nameWithOwner --jq .nameWithOwner")
-  [[ ${cloned,,} == "${agent_config,,}" ]] ||
-    { echo "/home/agent/agent-config in $name is a clone of $cloned, not $agent_config; delete it to switch" >&2; exit 1; }
-  as_agent 'make -C ~/agent-config install'
-fi
+# the GitHub login above, so it may be private, and kept current on every up
+# and nightly (agent-config.sh); an empty setting turns that off.
+as_agent "bash /usr/local/share/t3-sandbox/agent-config.sh up $(printf %q "$agent_config")"
 # Again after agent-config, whose install may have replaced the skills folders.
 as_agent 'bash /usr/local/share/t3-sandbox/link-skills.sh'
 

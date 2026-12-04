@@ -30,6 +30,10 @@ done
 # agent runs it again.
 su - agent -c 'mise self-update --yes && mise upgrade && t3 update --yes'
 
+# The user's agent config, if `up` set one up (agent-config.sh). Its
+# problems show in doctor as info and never fail the update.
+su - agent -c 'bash /usr/local/share/t3-sandbox/agent-config.sh nightly' || true
+
 # Time of the last successful update. t3-sandbox doctor fails once it's two days
 # old, which catches a timer that stopped running or keeps failing, even after
 # a reboot clears systemd's failed state.
