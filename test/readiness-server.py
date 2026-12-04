@@ -1,4 +1,4 @@
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -8,11 +8,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/starting" and Handler.starting:
             Handler.starting = False
             self.send_response(502)
+        elif self.path == "/unavailable":
+            self.send_response(502)
         else:
             self.send_response(200)
         self.end_headers()
 
 
-with HTTPServer(("127.0.0.1", 0), Handler) as server:
+with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     print(f"port {server.server_port}", flush=True)
     server.serve_forever()

@@ -18,8 +18,9 @@ fail() {
 # starting, as it is right after up or an update restarts it.
 fetch=(curl --disable --noproxy '*' -fsS -o /dev/null --max-time 5
   --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 "$url")
-# Only a host on the tailnet can test the inbound policy. Under WSL, Windows
-# can be on the tailnet while this host has no route to the sandbox.
+# The outbound smoke check can't see the inbound rule. Only a host on the
+# tailnet can test it. Under WSL, Windows can be on the tailnet while this
+# host has no route to the sandbox.
 if timeout 5 tailscale status >/dev/null 2>&1; then
   if "${fetch[@]}" 2>/dev/null; then
     [[ $mode != doctor ]] || echo "ok    This host can reach $url over the tailnet"

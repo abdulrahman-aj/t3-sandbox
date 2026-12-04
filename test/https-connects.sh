@@ -49,13 +49,21 @@ if ! timeout 10 bash "$repo/host/t3-ready.sh" test "http://127.0.0.1:$port/start
   echo "FAIL readiness didn't recover when HTTP started working" >&2
   failed=1
 fi
-# The same listener accepts TCP but cannot give an HTTP answer over TLS.
-status=0
-timeout 4 bash "$repo/host/t3-ready.sh" test "https://127.0.0.1:$port/" up || status=$?
-if ((status != 124)); then
-  echo "FAIL readiness didn't wait for HTTP after TCP connected (exit $status)" >&2
-  failed=1
-fi
+expect_unready() {
+  local status=0
+  timeout 75 bash "$repo/host/t3-ready.sh" test "$1" up || status=$?
+  if ((status != 2)); then
+    echo "FAIL readiness exited $status for $1, expected an HTTP failure" >&2
+    return 1
+  fi
+}
+# Both accept TCP. Run in parallel so they share the time spent retrying.
+expect_unready "http://127.0.0.1:$port/unavailable" &
+unavailable=$!
+expect_unready "https://127.0.0.1:$port/" &
+no_tls=$!
+wait "$unavailable" || failed=1
+wait "$no_tls" || failed=1
 
 ((failed == 0)) && echo https-connects-ok
 exit $failed

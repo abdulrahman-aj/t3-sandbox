@@ -66,8 +66,7 @@ else
   # upgrade.
   case $image in
     *debian* | *ubuntu*)
-      # A minimal cloud image may lack the user bus that removal uses.
-      install='apt-get update && apt-get install -y dbus-user-session /root/t3-sandbox/packages/*.deb'
+      install='apt-get update && apt-get install -y /root/t3-sandbox/packages/*.deb'
       reinstall='apt-get install -y --reinstall /root/t3-sandbox/packages/*.deb' ;;
     *fedora*)
       install='dnf install -y /root/t3-sandbox/packages/*.rpm'
