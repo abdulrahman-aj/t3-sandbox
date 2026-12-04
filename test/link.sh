@@ -140,6 +140,18 @@ for serve in \
   expect '.minted == [] and .links["fresh.example.ts.net"] == []' "minted while Serve or Funnel exposed an unsafe path"
 done
 
+# A still knows B by its tailnet address, but the mesh cannot reach B.
+# Discovery alone must not make this row eligible for cleanup.
+update '
+  del(.mesh, .serve) |
+  .links["fresh.example.ts.net"] = [
+    {environmentId:"unreachable-mesh", urls:["https://linked.example.ts.net/"], status:"unreachable"}
+  ]
+'
+run
+expect '.links["fresh.example.ts.net"] | any(.environmentId == "unreachable-mesh")' \
+  "mesh pruned an unreachable row without a reachable replacement"
+
 # Each transport failure is reported on entry. Let a successful SSH call
 # clear the state before simulating the next failure.
 for error in 'Connection timed out during banner exchange' \
