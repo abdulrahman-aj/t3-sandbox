@@ -83,8 +83,14 @@ for agent in "${agents[@]}"; do
       # says what killed it, or else all it printed.
       err=$(mktemp)
       if ! config=$(OPENCODE_PRINT_LOGS=1 opencode debug config --standalone 2>"$err"); then
-        reason=$(grep -m1 'level=ERROR' "$err" || cat "$err")
-        why="opencode debug config failed: $(tr -s '[:space:]' ' ' <<<"$reason" | sed 's/^ //; s/ $//' | cut -c1-800)" how=$up
+        # An OpenCode from before --standalone (2.2) prints its usage, which
+        # wouldn't say so; up updates it.
+        if ! opencode debug config --help 2>&1 | grep -F -- --standalone >/dev/null; then
+          why="OpenCode $(opencode --version 2>/dev/null | sed "s/^opencode v//") is too old for this check, which needs 2.2 or later" how=$up
+        else
+          reason=$(grep -m1 'level=ERROR' "$err" || cat "$err")
+          why="opencode debug config failed: $(tr -s '[:space:]' ' ' <<<"$reason" | sed 's/^ //; s/ $//' | cut -c1-800)" how=$up
+        fi
       elif ! { [[ -n $marker ]] && jq -e --arg n "$note" '[.. | strings] | index($n)' <<<"$config" >/dev/null 2>&1; }; then
         why="OpenCode's config lacks the sandbox note" how=$up
       else
