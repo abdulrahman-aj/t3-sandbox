@@ -90,11 +90,10 @@ if [[ $(cat /etc/sudoers.d/agent 2>/dev/null) != 'agent ALL=(ALL) NOPASSWD:ALL' 
   chmod 0440 /etc/sudoers.d/agent
 fi
 
-# Settings every later `t3-sandbox` command must see, not just the first up:
-# a later up without T3_SANDBOX_VMS would remove the VM devices. The name
-# differs from the Linux boot's default (<computer>-sandbox) because both
-# boots usually share a computer name, and so a tailnet device name. Lines
-# the user already has win.
+# Settings every later `t3-sandbox` command must see, not just the first up.
+# The name differs from the Linux boot's default (<computer>-sandbox) because
+# both boots usually share a computer name, and so a tailnet device name.
+# Lines the user already has win.
 config=/home/agent/.config/t3-sandbox/config
 install -d -o agent -g agent /home/agent/.config /home/agent/.config/t3-sandbox
 [[ -f $config ]] || install -m 644 -o agent -g agent /dev/null "$config"
@@ -106,9 +105,9 @@ add() {
   echo "$1" >>"$config"
 }
 add "T3_SANDBOX_NAME=$computer-win-sandbox"
-if [[ -e /dev/kvm ]]; then
-  add T3_SANDBOX_VMS=1
-fi
+# Older versions of this script added it; VMs are always on now, and every
+# command would say the line is no longer needed.
+sed -i '/^T3_SANDBOX_VMS=1$/d' "$config"
 
 if [[ -f $marker && $(cat "$marker") == "$init" ]]; then
   exit 100

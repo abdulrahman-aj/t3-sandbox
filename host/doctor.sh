@@ -42,10 +42,13 @@ check "Tailscale is connected" "${fix}t3-sandbox up" \
 check "Tailscale device is tagged tag:t3-sandbox" "${fix}t3-sandbox up" \
   as_agent 'tailscale status --json | jq -e ".Self.Tags // [] | index(\"tag:t3-sandbox\")"'
 # Run inside, where its probes start: the sandbox reaching your devices
-# means the tailnet policy still lets tagged devices through.
-out=$(as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' 2>&1)
+# means the tailnet policy still lets tagged devices through. The mesh
+# setting is passed in, since host settings aren't visible there.
+mesh=${T3_SANDBOX_MESH:-}
+out=$(as_agent "bash /usr/local/share/t3-sandbox/isolated.sh $(printf %q "$mesh")" 2>&1)
 case $? in
-  0) echo "ok    $name opened no SSH or HTTPS connection to your online tailnet devices (smoke check)" ;;
+  0) echo "ok    $name opened no SSH or HTTPS connection to your online tailnet devices$([[ $mesh != 1 ]] ||
+       echo ", other sandboxes' T3 aside (T3_SANDBOX_MESH=1)") (smoke check)" ;;
   1) echo "FAIL  $name reached your other tailnet devices (${out//$'\n'/; })  ->  see $(dirname "$0")/tailnet-policy.md"
      failed=1 ;;
   *) echo "FAIL  isolation check couldn't tell in $name (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
@@ -70,17 +73,11 @@ fi
 # Two days, so one missed night (host off) doesn't fail it.
 check "Updated in the last two days" "${fix}t3-sandbox update" \
   incus exec "$name" -- sh -c 'find /var/lib/t3-sandbox-updated -mmin -2880 2>/dev/null | grep -q .'
-# Opening each device read-write is what QEMU and Incus do first, and fails if
-# the node is missing or the container's device rules deny it.
-if [[ ${T3_SANDBOX_VMS:-} == 1 ]]; then
-  # shellcheck disable=SC2016 # expanded in the sandbox
-  check "VMs are on: KVM and vsock work for T3's agents" \
-    "${fix}T3_SANDBOX_VMS=1 t3-sandbox up, then incus restart $(printf %q "$name")" \
-    as_service 'for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
-else
-  check "VMs are off: no KVM in the sandbox" "${fix}T3_SANDBOX_VMS= t3-sandbox up" \
-    incus exec "$name" -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
-fi
+# Under the agent's user manager, as T3's agents run, and with the group that
+# the sandbox's boot gives the devices (host/create.sh runs the same check).
+# shellcheck disable=SC2016 # expanded in the sandbox
+check "KVM and vsock work for T3's agents" "${fix}t3-sandbox up" \
+  as_service 'id -nG | grep -qw kvm && for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 # Retries because the service polls: a sandbox that just started waits up to
 # 30 seconds. WHO and WHAT are the first and sixth columns.
 # shellcheck disable=SC2329 # run by check
@@ -114,6 +111,10 @@ else
   echo "FAIL  Couldn't check whether the agents are told they're in the sandbox (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
   failed=1
 fi
+# The agent config's refresh (agent-config.sh), for information: one that's
+# behind isn't a broken sandbox.
+out=$(as_agent 'cat ~/.local/state/t3-sandbox/agent-config-status 2>/dev/null')
+[[ -z $out ]] || echo "info  Your agent config isn't current: ${out//$'\n'/; }  ->  ${fix}t3-sandbox up retries"
 # The agents' sign-ins, for information: they never fail doctor.
 bash "$(dirname "$0")/sign-ins.sh" "$name" "$agents" doctor
 

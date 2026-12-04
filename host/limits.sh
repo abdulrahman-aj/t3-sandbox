@@ -58,9 +58,19 @@ invalid() {
   esac
 }
 
-# Settings, with the defaults: 16 GiB is a ceiling, not a reservation, that
-# leaves the host room if an agent runs away.
-declare -A setting=([memory]=${1:-16GiB} [cpus]=${2:-all} [priority]=${3:-low})
+# Settings, with the defaults. The memory limit is a ceiling, not a
+# reservation, that leaves the host room if an agent runs away: 16 GiB, but
+# never more than three quarters of the host's RAM, rounded down to a whole
+# GiB, or to a MiB when that's under 1 GiB. The quarter keeps the host's own
+# programs and kernel running, so a runaway job dies inside the sandbox
+# instead of freezing the host. A setting or override above the RAM still
+# applies, as asked: swap or zram can make room for it.
+mib=$(awk '$1 == "MemTotal:" { print int($2 * 3 / 4 / 1024) }' /proc/meminfo)
+if ((mib >= 16384)); then default_memory=16GiB
+elif ((mib >= 1024)); then default_memory=$((mib / 1024))GiB
+else default_memory=${mib}MiB
+fi
+declare -A setting=([memory]=${1:-$default_memory} [cpus]=${2:-all} [priority]=${3:-low})
 shift 3
 declare -A var=([memory]=T3_SANDBOX_MEMORY [cpus]=T3_SANDBOX_CPUS [priority]=T3_SANDBOX_CPU_PRIORITY)
 for key in "${keys[@]}"; do

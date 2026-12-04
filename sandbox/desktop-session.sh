@@ -54,5 +54,5 @@ timeout 30 sh -c 'until xdotool search --onlyvisible --class xfdesktop >/dev/nul
 NOTIFY_SOCKET=$notify systemd-notify --ready
 
 # Ends when any part does (logging out of XFCE, or Xvnc or websockify
-# exiting); systemd then stops the rest and removes the tailnet path.
+# exiting); systemd then stops the rest and unpublishes the tailnet port.
 wait -n "$xvnc" "$websockify" "$session"

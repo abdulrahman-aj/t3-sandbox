@@ -23,6 +23,8 @@
             # make check's tests
             curl
             python3
+            jq
+            git
             # make packages, and the release workflow's signing and repos
             nfpm
             apt

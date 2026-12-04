@@ -200,6 +200,8 @@ fi
 [[ $(in_vm incus config get test-sandbox user.t3-sandbox.version) == 0.0.1 ]] ||
   { echo "a failed up recorded its version as applied" >&2; exit 1; }
 
+fail() { echo "FAIL $*" >&2; exit 1; }
+
 echo "== update checks"
 # What the trays show (t3-sandbox _status) and doctor's info lines, for an
 # installed version given as $2, with the cache in $1. A proxy that refuses
@@ -230,11 +232,9 @@ expect "doctor, an unreachable GitHub" "$(doctor_infos 0.0.1 "${unreachable[@]}"
 # doctor shows the lines first, even for a sandbox that doesn't exist.
 out=$(in_vm bash "$share/host/doctor.sh" no-sandbox claude 0.0.1 2>&1) && { echo "doctor passed with no sandbox" >&2; exit 1; }
 [[ $out == info* && $out == *FAIL* ]] || { echo "FAIL doctor with no sandbox printed: $out" >&2; exit 1; }
-# T3_SANDBOX_VMS: on and off twice each, since repeats must be no-ops. With
+# KVM: create.sh passed the devices in, and its own check passed. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.
-in_vm bash "$share/host/vms.sh" test-sandbox 1
-in_vm bash "$share/host/vms.sh" test-sandbox 1
 in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
 # Its arguments run a shell command, given last, as the agent user.
 vms_work() {
@@ -243,18 +243,42 @@ vms_work() {
   "$@" 'for d in vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 }
 as_agent() { in_vm incus exec test-sandbox -- su - agent -c "$1"; }
-vms_work as_agent
+as_agent_service() { as_agent "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$1")"; }
+restart_sandbox() {
+  in_vm incus restart test-sandbox
+  in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
+  in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+}
+vms_work as_agent_service
+# A sandbox from before VMs were always on: agent isn't in the kvm group, and
+# after a boot the devices are 0660 group kvm, so T3's agents can't use them.
+# up repairs that without a restart of the sandbox.
+in_vm incus exec test-sandbox -- gpasswd -d agent kvm >/dev/null
+restart_sandbox
+if as_agent_service 'exec 3<>/dev/kvm' 2>/dev/null; then fail "T3's agents opened /dev/kvm without the kvm group"; fi
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+vms_work as_agent_service
+# An upgrade interrupted after it added the group, or a sandbox that had
+# T3_SANDBOX_VMS=1 and never restarted: agent is in the kvm group, but its
+# user manager started without it. up restarts the manager.
+in_vm incus exec test-sandbox -- gpasswd -d agent kvm >/dev/null
+# shellcheck disable=SC2016 # expanded in the sandbox
+in_vm incus exec test-sandbox -- sh -c 'systemctl restart "user@$(id -u agent).service"'
+in_vm incus exec test-sandbox -- usermod -aG kvm agent
+if as_agent_service 'exec 3<>/dev/kvm' 2>/dev/null; then fail "a user manager without the kvm group opened /dev/kvm"; fi
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+vms_work as_agent_service
+# T3 and its agents know they're in a sandbox.
+# shellcheck disable=SC2016 # expanded in the sandbox
+as_agent '[ "$T3_SANDBOX" = 1 ]' || fail "a login lacks T3_SANDBOX"
+# shellcheck disable=SC2016 # expanded in the sandbox
+as_agent 'pid=$(systemctl --user show -p MainPID --value t3code.service) && tr "\0" "\n" </proc/$pid/environ | grep -qx T3_SANDBOX=1' ||
+  fail "T3's process lacks T3_SANDBOX"
 # Booting resets the devices' modes and owners. Checked from a login and from
 # the agent's user manager, which T3 and its agents run under.
-in_vm incus restart test-sandbox
-in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
-in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+restart_sandbox
 vms_work as_agent
-as_agent_service() { as_agent "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$1")"; }
 vms_work as_agent_service
-in_vm bash "$share/host/vms.sh" test-sandbox ''
-in_vm bash "$share/host/vms.sh" test-sandbox ''
-in_vm incus exec test-sandbox -- sh -c '[ ! -e /dev/kvm ] && [ ! -e /dev/vsock ] && [ ! -e /dev/vhost-vsock ]'
 # The sandbox reaches the internet through its bridge's DNS, but not the
 # host (through its bridge or its LAN address), the LAN (the VM's router) or
 # another sandbox. Each target must be reachable from elsewhere, or a pass
@@ -278,7 +302,6 @@ lan=$(in_vm ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) if ($i == 
 router=$(in_vm ip -4 route show default | awk '{ print $3; exit }')
 # shellcheck disable=SC2016 # expanded by awk
 sandbox=$(in_vm incus exec test-sandbox -- ip -4 -o addr show eth0 | awk '{ sub(/\/.*/, "", $4); print $4 }')
-fail() { echo "FAIL $*" >&2; exit 1; }
 # Whether container $1 opens a TCP connection to address $2.
 # shellcheck disable=SC2016 # expanded by the container's bash
 connects() { in_vm incus exec "$1" -- timeout 5 bash -c ': <>"/dev/tcp/${0%:*}/${0##*:}"' "$2" 2>/dev/null; }
@@ -322,8 +345,15 @@ cpus_are() {
 }
 pid() { in_vm incus list test-sandbox --format csv --columns p; }
 host_cpus=$(in_vm nproc)
-# The defaults: 16 GiB, every CPU, and cpu.weight 1 (low priority).
-[[ $(cg memory.max) == 17179869184 && $(cg cpu.weight) == 1 ]]
+# The defaults: every CPU, cpu.weight 1 (low priority), and a memory limit of
+# 16 GiB or, on a host as small as this VM, less than its RAM, with room left
+# for the host.
+default_memory=$(cg memory.max)
+# shellcheck disable=SC2016 # awk's fields
+ram=$(($(in_vm awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo) * 1024))
+((default_memory <= 16 << 30 && default_memory < ram - (1 << 30) && default_memory >= ram / 2)) ||
+  fail "the default memory limit is $default_memory bytes on a host with $ram"
+[[ $(cg cpu.weight) == 1 ]]
 cpus_are "$host_cpus"
 init=$(pid)
 limits memory=4GiB cpus=2 priority=normal
@@ -357,7 +387,7 @@ in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_MEMORY=6GiB t3-sandbox limits 
 cpus_are "$host_cpus"
 in_vm incus profile unset t3-sandbox limits.memory
 limits reset
-[[ $(cg memory.max) == 17179869184 ]]
+[[ $(cg memory.max) == "$default_memory" ]]
 limits
 in_vm bash /root/t3-sandbox/test/cpu-priority.sh test-sandbox
 # Upgrading from 0.1.2, `up` gives every instance that inherits the memory
@@ -375,7 +405,7 @@ in_vm incus exec test-sandbox -- su - agent -c \
   'claude --version && opencode --version && ! codex --version && ! agy --version' >/dev/null 2>&1
 [[ $(in_vm bash "$share/host/sign-ins.sh" test-sandbox claude,opencode doctor </dev/null | wc -l) == 2 ]]
 [[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
-[[ $(cg memory.max) == 17179869184 ]]
+[[ $(cg memory.max) == "$default_memory" ]]
 cpus_are 2
 limits reset
 in_vm incus delete legacy

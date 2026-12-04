@@ -11,7 +11,7 @@ NotifyAccess=all
 RuntimeDirectory=t3-sandbox-desktop
 RuntimeDirectoryMode=0700
 ExecStart=/usr/local/share/t3-sandbox/desktop-session.sh
-# Adds and removes the tailnet path (/desktop) here, so it follows the
+# Publishes and unpublishes the tailnet port (8443) here, so it follows the
 # desktop however it stops, logging out of XFCE included. "-": the desktop
 # still works locally without it, and t3-sandbox-desktop reports it.
 ExecStartPost=-/usr/local/share/t3-sandbox/desktop.sh _publish

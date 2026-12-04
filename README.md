@@ -76,7 +76,8 @@ Arch leaves optional. After `make install`, zsh needs `fpath+=(~/.local/share/zs
 
 ## Set up
 
-Needs Tailscale, `gh` logged in and a Git identity on the host. The tailnet needs MagicDNS and HTTPS certificates
+Needs KVM (hardware virtualization turned on, so `/dev/kvm` exists), Tailscale, `gh` logged in and a Git identity
+on the host. The tailnet needs MagicDNS and HTTPS certificates
 turned on (admin console → DNS), because T3 links only over HTTPS.
 
 Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for what needs you:
@@ -89,8 +90,8 @@ Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for 
    `up` again. `up` checks that address from this host, so on a host that isn't on the tailnet it only says it
    couldn't check. A sandbox that joined before the tag asks for this login once more.
 
-It ends by printing a pairing link. Paste it into T3 on your laptop to link the sandbox. Then sign the agents in
-from T3, as the lines above the link remind you:
+It ends by printing a pairing link. Add it in T3 on your laptop, under Settings → Environments, to link the sandbox.
+Then sign the agents in from T3, as the lines above the link remind you:
 
 - Antigravity: open the sandbox's Settings → Providers in T3 and click Sign in.
 - Claude, Codex and OpenCode Go: open a thread on the sandbox in T3 and press Ctrl+J for a terminal, which runs in
@@ -108,6 +109,32 @@ t3 environment link https://<sandbox>.<tailnet>.ts.net --pairing-code <code> --a
 The address and code are the link's two halves: the code is what follows `#token=`. Linking lets the laptop in; the
 sandbox still can't reach the laptop.
 
+### Linking sandboxes to each other
+
+With sandboxes on several hosts, an agent in one can start threads in another, for example to move a VM-heavy job
+to the bigger machine. Each host needs `T3_SANDBOX_MESH=1` in its settings, and your tailnet policy needs the mesh
+block from [host/tailnet-policy.md](host/tailnet-policy.md), which lets sandboxes reach each other on 443, T3's
+port, and on nothing else. They still can't reach your own devices. Set the setting first and run `t3-sandbox up`
+on every host, which takes the desktop off 443, where older versions served it; only then add the mesh block.
+
+Then link them in T3: run `t3-sandbox pair` on one sandbox's host, add the link as an environment in the other
+sandbox's T3, and tick "Also link … back" so each can send work to the other. Link with full access. T3 doesn't let
+work it forwarded through a link go further than that link's access allows, so a lower-access link stops a delegated
+thread from delegating again. Pairing stays manual: nothing hands out pairing codes, so a code you pasted is still
+the only way into a sandbox's T3.
+
+Those links are for delegation. To compare and change settings across sandboxes, also pair your T3 app with each
+sandbox directly: in Settings → Environments, add a link from `t3-sandbox pair` on that sandbox's host. T3's
+settings pages show only environments the app connects to directly, so they leave out a sandbox reached only
+through another server's link. With the "All environments" scope, an edit reaches every directly paired sandbox,
+and a setting that differs between them shows as Mixed. To find those, ask an agent on your own machine, not a
+sandbox, as `pair` suggests:
+
+> Compare my T3 settings with the linked environment NAME, and list the settings that differ, with the Settings
+> page for each.
+
+with NAME the sandbox's name. Then pick values for those rows with "All environments" selected.
+
 Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
 would sign one machine out. The OpenCode Go key is a fixed API key, so `up` copies this host's into the sandbox if
 this host has one.
@@ -120,7 +147,8 @@ refreshes its GitHub token, and puts T3's remote access back to the settings abo
 
 Read by every command from `~/.config/t3-sandbox/config`, one `NAME=value` per line (`#` starts a comment
 line), so they apply whichever shell you use. An environment variable of the same name overrides the file, even
-when empty: `T3_SANDBOX_AGENT_CONFIG= t3-sandbox up` skips the agent config once.
+when empty: `T3_SANDBOX_AGENT_CONFIG= t3-sandbox up` skips the agent config, and pauses its nightly refresh until
+the next `up` with it set.
 
 ```sh
 T3_SANDBOX_AGENT_CONFIG=you/agent-config
@@ -133,12 +161,23 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_AGENT_CONFIG` | unset | A GitHub repo (`owner/name`, may be private; other hosts aren't supported) cloned into the sandbox, whose `make install` deploys your agent instructions and skills |
 | `T3_SANDBOX_POOL_SIZE` | `100GiB` | The most host disk the sandbox and its snapshots can take; read by the first `up` and by `migrate-storage` |
 | `T3_SANDBOX_IMAGE` | `images:ubuntu/26.04` | The sandbox's image |
-| `T3_SANDBOX_VMS` | unset | `1` lets agents run VMs in the sandbox (see [VMs in the sandbox](#vms-in-the-sandbox)) |
-| `T3_SANDBOX_MEMORY` | `16GiB` | The sandbox's memory limit (see [Limits](#limits)) |
+| `T3_SANDBOX_MEMORY` | `16GiB`, or three quarters of the host's RAM if less | The sandbox's memory limit (see [Limits](#limits)) |
 | `T3_SANDBOX_CPUS` | `all` | How many of the host's CPUs the sandbox may use |
 | `T3_SANDBOX_CPU_PRIORITY` | `low` | `low` lets the host's own programs take the CPU first; `normal` shares it evenly |
 | `T3_SANDBOX_STAY_AWAKE` | `1` | `0` lets the host sleep when idle while the sandbox runs (see [Staying awake](#staying-awake)) |
-| `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out |
+| `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out and turns their T3 providers off, and turns on the providers of the ones you list, OpenCode's and Antigravity's included, which T3 leaves off |
+| `T3_SANDBOX_SSH` | unset | `1` lets your own devices, not other members of your tailnet, Tailscale-SSH into the sandbox as `agent`, once you add the SSH block from [host/tailnet-policy.md](host/tailnet-policy.md). Inbound only |
+| `T3_SANDBOX_MESH` | unset | `1` tells `up` and `doctor` that sandboxes may reach each other's T3 (see [Linking sandboxes to each other](#linking-sandboxes-to-each-other)) |
+
+`T3_SANDBOX_VMS` is gone: every sandbox gets KVM now (see [VMs in the sandbox](#vms-in-the-sandbox)). A config that
+still sets it gets a notice to delete the line.
+
+`T3_SANDBOX_AGENT_CONFIG` is kept current. Every `up` and the nightly update fetch the clone, fast-forward its
+default branch, run `make install` again and re-link the sandbox's skills. A clone with uncommitted changes to
+tracked files, commits of its own or another branch checked out is left as it is, and a clone of another repo
+than the setting's is never installed. That and any failure, a failed clone included, show in `t3-sandbox doctor`
+as `info`, never as a failure, so `up` still finishes; a failed install is retried on the next run. `up` with an empty
+`T3_SANDBOX_AGENT_CONFIG` turns the nightly refresh off until an `up` sets it again.
 
 The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
 `/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on
@@ -255,7 +294,7 @@ t3-sandbox limits                      # show limits and current use
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `memory` | A size such as `8GiB` or `512MiB` | `16GiB` |
+| `memory` | A size such as `8GiB` or `512MiB` | `16GiB`, or three quarters of the host's RAM if less |
 | `cpus` | A number up to the host's CPU count, or `all` | `all` |
 | `priority` | `low` or `normal` | `low` |
 
@@ -271,8 +310,11 @@ Each limit comes from the first of these that sets it:
 `t3-sandbox limits` and `t3-sandbox doctor` print each limit in effect, its setting and the sandbox's use. A `*`
 marks a limit set with `t3-sandbox limits`, and a `!` marks a setting that changed since it was applied.
 
-The memory limit is a ceiling, not a reservation: memory the sandbox doesn't use stays with the host. A limit
-below the sandbox's use makes the kernel drop the sandbox's file cache. Below what its processes hold, the kernel
+The memory limit is a ceiling, not a reservation: memory the sandbox doesn't use stays with the host. The default
+never exceeds three quarters of the host's RAM, rounded down to a whole GiB (or a MiB below 1 GiB), so a job that
+runs away is killed inside the sandbox while the host keeps a quarter for itself; on a 14 GiB laptop that's 10 GiB.
+A limit you set above the host's RAM still applies as set, since swap or zram can make room for it. A limit below
+the sandbox's use makes the kernel drop the sandbox's file cache. Below what its processes hold, the kernel
 would kill processes in the sandbox, maybe T3 or an agent, until the rest fits. So `t3-sandbox limits` refuses
 such a limit and says how much the sandbox needs; stop some work in the sandbox first or pick a bigger value. The
 rest of that command doesn't apply either, as with any refused argument. To take load off the host while the
@@ -323,10 +365,11 @@ reach, or else DERP, which adds latency. Away from that LAN, the ACL doesn't cha
 Agents' `sudo apt install` never stops at a debconf question, Nix lets the agent use the binary caches that flakes
 declare once it accepts the flake's config, and mise trusts project configs under the agent's home. Every way in
 (`t3-sandbox shell`, `incus exec`, T3 and its agents) gets the same PATH, defined in `sandbox/path.sh`; `sudo`
-keeps Ubuntu's own.
+keeps Ubuntu's own. The same file sets `T3_SANDBOX=1`, so scripts and tools can tell they run in a sandbox.
 
 Agents are told where they are. [sandbox/AGENTS.md](sandbox/AGENTS.md) is a short note with the core rules: work
-here and never on other machines, the host and your devices are blocked, and which commands need you. It reaches
+here, never SSH elsewhere and delegate only through T3 to linked sandboxes, the host and your devices are blocked,
+and which commands need you. It reaches
 Claude, Codex and OpenCode through their system config, which adds to your agent-config's instructions instead of
 replacing them. The `t3-sandbox` skill ([sandbox/skills/t3-sandbox](sandbox/skills/t3-sandbox/SKILL.md)) holds the
 how-tos for updates, snapshots, VMs, the desktop and sending fixes as pull requests to this repo, and `up` links it
@@ -341,15 +384,15 @@ Memory, CPUs and CPU priority have [limits](#limits) you can change. Deferred de
 
 ### VMs in the sandbox
 
-Off by default. With `T3_SANDBOX_VMS=1`, `t3-sandbox up` passes the host's `/dev/kvm`, `/dev/vsock` and
-`/dev/vhost-vsock` into the sandbox, so agents can run QEMU with KVM or Incus VMs, such as this repo's host tests.
-QEMU needs only `/dev/kvm`. Incus also needs the two vsock devices to talk to its agent in each VM. Unset it and
-run `up` again to remove them. Incus adds and removes devices in a running sandbox, so neither direction restarts
-it. VMs that are already running keep their devices until they stop. Incus in the sandbox looks for KVM only when
-it starts, so if it was already running, restart it there with `sudo systemctl restart incus`.
+`t3-sandbox up` passes the host's `/dev/kvm`, `/dev/vsock` and `/dev/vhost-vsock` into every sandbox, so agents can
+run QEMU with KVM or Incus VMs, such as this repo's host tests. QEMU needs only `/dev/kvm`. Incus also needs the two
+vsock devices to talk to its agent in each VM. The `agent` user is in the sandbox's `kvm` group, which owns the
+devices after each boot, and `up` and `doctor` check that T3's agents can open them. Incus in the sandbox looks for
+KVM only when it starts, so if it was already running, restart it there with `sudo systemctl restart incus`.
 
 The host needs hardware virtualization turned on, so that `/dev/kvm` exists; `up` stops with a message if it
-doesn't. The KVM code in the host's kernel then becomes reachable from the sandbox. KVM escapes are rare, and the
+doesn't. That rules out most cloud VMs without nested virtualization. On a sandbox set up before VMs were always on,
+the first `up` adds `agent` to the `kvm` group and restarts the agent's user manager, which restarts T3 once. The KVM code in the host's kernel then becomes reachable from the sandbox. KVM escapes are rare, and the
 sandbox already shares the host's kernel, so this adds to the kernel code an agent can reach without changing the
 kind of risk.
 
@@ -375,8 +418,12 @@ The first start installs its packages, which takes a minute or two: a 130 MB dow
 While running it uses about 150 MB of memory; stopped, it uses none. The display is a fixed 1280x800, so the
 agents' screen coordinates don't change when you resize your window; your browser scales it to fit.
 
-The address is under `https://<name>.<tailnet>.ts.net/desktop/`, served beside T3 on the same HTTPS port, so it's on
-the tailnet only. It carries a VNC password in the part after `#`, which browsers don't send to the server. The
+The address is `https://<name>.<tailnet>.ts.net:8443/`, a Tailscale Serve port of its own, so it's on the tailnet
+only. The tailnet policy grants that port to your own devices, by your login, and never to other members of your
+tailnet or to other sandboxes, which may reach T3 on 443 (see
+[Linking sandboxes to each other](#linking-sandboxes-to-each-other)). Older versions served the desktop at
+`/desktop` beside T3; `up` removes that and you add the desktop's rule to the policy
+([host/tailnet-policy.md](host/tailnet-policy.md), step 2). It carries a VNC password in the part after `#`, which browsers don't send to the server. The
 password is new on every start, so an address you shared stops working once the desktop restarts. It guards against
 other people on your tailnet, since anyone in the desktop has the agent's root.
 
