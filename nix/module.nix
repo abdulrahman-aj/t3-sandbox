@@ -74,7 +74,7 @@ in
         pkgs.gnugrep
         pkgs.jq
         pkgs.openssh
-        pkgs.tailscale
+        config.services.tailscale.package
       ];
       serviceConfig = {
         Type = "oneshot";

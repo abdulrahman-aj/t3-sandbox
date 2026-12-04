@@ -30,6 +30,7 @@ install:
 	install -m644 package/t3-sandbox-link.timer "$(DESTDIR)$(USER_UNITS)/"
 	@if [ -z "$(DESTDIR)" ] && systemctl --user show-environment >/dev/null 2>&1; then \
 	  systemctl --user link "$(abspath $(USER_UNITS))/t3-sandbox-link.service" && \
+	  systemctl --user daemon-reload && \
 	  systemctl --user enable --now "$(abspath $(USER_UNITS))/t3-sandbox-link.timer"; \
 	fi
 
