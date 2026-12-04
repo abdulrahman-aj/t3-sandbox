@@ -90,8 +90,8 @@ Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for 
    `up` again. `up` checks that address from this host, so on a host that isn't on the tailnet it only says it
    couldn't check. A sandbox that joined before the tag asks for this login once more.
 
-It ends by printing a pairing link. Paste it into T3 on your laptop to link the sandbox. Then sign the agents in
-from T3, as the lines above the link remind you:
+It ends by printing a pairing link. Add it in T3 on your laptop, under Settings → Environments, to link the sandbox.
+Then sign the agents in from T3, as the lines above the link remind you:
 
 - Antigravity: open the sandbox's Settings → Providers in T3 and click Sign in.
 - Claude, Codex and OpenCode Go: open a thread on the sandbox in T3 and press Ctrl+J for a terminal, which runs in
@@ -123,10 +123,16 @@ thread from delegating again. Pairing stays manual: nothing hands out pairing co
 the only way into a sandbox's T3.
 
 Those links are for delegation. To compare and change settings across sandboxes, also pair your T3 app with each
-sandbox directly: in Settings → Environments, add a code from `t3-sandbox pair` on that sandbox's host. T3's
+sandbox directly: in Settings → Environments, add a link from `t3-sandbox pair` on that sandbox's host. T3's
 settings pages show only environments the app connects to directly, so they leave out a sandbox reached only
 through another server's link. With the "All environments" scope, an edit reaches every directly paired sandbox,
-and a setting that differs between them shows as Mixed.
+and a setting that differs between them shows as Mixed. To find those, ask an agent on your own machine, not a
+sandbox, as `pair` suggests:
+
+> Compare my T3 settings with the linked environment NAME, and list the settings that differ, with the Settings
+> page for each.
+
+with NAME the sandbox's name. Then pick values for those rows with "All environments" selected.
 
 Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
 would sign one machine out. The OpenCode Go key is a fixed API key, so `up` copies this host's into the sandbox if

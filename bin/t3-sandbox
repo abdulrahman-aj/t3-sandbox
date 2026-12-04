@@ -99,6 +99,18 @@ as_incus() {
 # Passed in, not run from the copy that `up` pushes, so it works on a sandbox
 # that an older version set up.
 pair=(incus exec "$name" -- su - agent -c "$(<"$root/sandbox/pair.sh")")
+# What to do with the link, for a person at a terminal only: the trays and
+# scripts read the link as the output's last line.
+pair_next_steps() {
+  [[ -t 2 ]] || return 0
+  cat >&2 <<EOF
+
+Add the link in T3 under Settings → Environments, so T3's settings pages cover this sandbox.
+To line up its settings with yours, ask an agent on your own machine, not a sandbox:
+  Compare my T3 settings with the linked environment $name, and list the settings that differ, with the Settings page for each.
+Then pick values for those rows with "All environments" selected.
+EOF
+}
 # Arguments, not the environment, which sudo resets in as_incus.
 settings=("${T3_SANDBOX_MEMORY:-}" "${T3_SANDBOX_CPUS:-}" "${T3_SANDBOX_CPU_PRIORITY:-}")
 
@@ -133,13 +145,17 @@ case $cmd in
       "${T3_SANDBOX_MESH:-}"
     as_incus bash "$root/host/sign-ins.sh" "$name" "$agents" up "$PATH"
     as_incus "${pair[@]}"
+    pair_next_steps
     # Last, so it records only an up that succeeded: the trays and doctor
     # compare it with the installed version (host/status.sh).
     as_incus incus config set "$name" user.t3-sandbox.version="$version" </dev/null
     ;;
   doctor) bash "$root/host/doctor.sh" "$name" "$agents" "$version" ;;
   shell) exec incus exec "$name" -- su - agent ;;
-  pair) "${pair[@]}" ;;
+  pair)
+    "${pair[@]}"
+    pair_next_steps
+    ;;
   # Optional on a desktop, so with no python3 or session bus it exits 0 and
   # autostart stays quiet; host/tray.py does the same for its other needs.
   tray)
