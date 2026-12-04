@@ -4,12 +4,9 @@ Tailscale runs the "tests" and "sshTests" when the user saves the policy;
 this runs them here first, on a small model of Tailscale's rules, so the
 snippets the user pastes can't contradict each other. The model knows three
 kinds of device: YOUR_LOGIN's, one of another member invited to the tailnet,
-and one tagged tag:t3-sandbox. It checks the base policy, the base policy
-with the SSH section, with the mesh section and with both, each in its
-grants and its acls form, with the rule the guide gives in place of the
-default allow-everything one, plus what must hold however the snippets
-change: only your devices reach the desktop and SSH, the sandbox never reaches
-another sandbox's SSH or desktop, and you reach both T3 and the desktop.
+and one tagged tag:t3-sandbox. It checks the base and mesh policies in
+both grants and acls form. Only your devices reach T3, the desktop or SSH.
+A sandbox only reaches other sandboxes' T3 when the mesh is allowed.
 Usage: tailnet-policy.py POLICY_MD
 """
 
@@ -28,6 +25,8 @@ MATCHES = {
 
 
 def kind(o):
+    if "tagOwners" in o:
+        return "tagOwners"
     if "ip" in o:
         return "grant"
     if "users" in o:
@@ -44,28 +43,13 @@ def snippets(text):
     sections, name = {"base": []}, "base"
     for line in text.splitlines():
         if line.startswith("## "):
-            name = "mesh" if "MESH" in line else "ssh" if "SSH" in line else line
+            name = "mesh" if line.startswith("## Optional mesh") else line
             sections[name] = []
         elif re.match(r'\s+\{"(src|action)"', line):
             sections[name].append(json.loads(line.strip().rstrip(",")))
+        elif line.lstrip().startswith('"tagOwners":'):
+            sections[name].append(json.loads("{" + line.strip().rstrip(",") + "}"))
     return sections
-
-
-def with_ssh(objs, ssh, failed):
-    """OBJS with the SSH section applied: its grant, acl and test replace the
-    base ones from the same source, as its text says; its ssh rules and
-    sshTests are added."""
-    out = list(objs)
-    for o in ssh:
-        if kind(o) in ("ssh", "sshTest"):
-            out.append(o)
-            continue
-        same = [b for b in out if kind(b) == kind(o) and b["src"] == o["src"]]
-        if len(same) != 1:
-            failed.append(f"the SSH section's {kind(o)} from {o['src']} doesn't replace one base {kind(o)}")
-            continue
-        out[out.index(same[0])] = o
-    return out
 
 
 def with_mesh(objs, mesh, failed):
@@ -138,16 +122,16 @@ def main():
     narrowed = sec["base"] + [{"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]}]
     if not reaches(rules(narrowed, "grants"), OTHER, TAG, 8443):
         failed.append("the model misses the leak of an allow-everything rule with only its source narrowed")
-    ssh = with_ssh(sec["base"], sec["ssh"], failed)
+    owners = [o["tagOwners"].get(TAG) for o in sec["base"] if kind(o) == "tagOwners"]
+    if owners != [[ME]]:
+        failed.append("the sandbox tag must be owned by your login")
     variants = {
         "base": sec["base"],
-        "ssh": ssh,
         "mesh": with_mesh(sec["base"], sec["mesh"], failed),
-        "ssh and mesh": with_mesh(ssh, sec["mesh"], failed),
     }
     for name, objs in variants.items():
-        has_ssh, has_mesh = "ssh" in name, "mesh" in name
-        if has_ssh and not any(kind(o) == "sshTest" for o in objs):
+        has_mesh = name == "mesh"
+        if not any(kind(o) == "sshTest" for o in objs):
             failed.append(f"{name}: no sshTests")
         for form in ("grants", "acls"):
             rs = rules(objs, form)
@@ -158,9 +142,9 @@ def main():
             for port in (22, 8443):
                 if reaches(rs, TAG, TAG, port):
                     failed.append(f"{label}: a sandbox reaches another sandbox on {port}")
+            for port in (22, 443, 8443):
                 if reaches(rs, OTHER, TAG, port):
                     failed.append(f"{label}: another member reaches the sandbox on {port}")
-            for port in (443, 8443):
                 if not reaches(rs, ME, TAG, port):
                     failed.append(f"{label}: you don't reach the sandbox on {port}")
             for src in (OTHER, TAG):
@@ -172,8 +156,8 @@ def main():
                     failed.append(f"{label}: an ssh rule lets {src} in")
             if ssh_as(objs, rs, ME, "root"):
                 failed.append(f"{label}: you can SSH into the sandbox as root")
-            if ssh_as(objs, rs, ME, "agent") != has_ssh:
-                failed.append(f"{label}: you {'can' if not has_ssh else 'can not'} SSH into the sandbox as agent")
+            if not ssh_as(objs, rs, ME, "agent"):
+                failed.append(f"{label}: you cannot SSH into the sandbox as agent")
             if reaches(rs, TAG, TAG, 443) != has_mesh:
                 verb = "don't" if has_mesh else "do"
                 failed.append(f"{label}: sandboxes {verb} reach each other's T3")

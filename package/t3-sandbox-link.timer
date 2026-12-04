@@ -1,0 +1,9 @@
+[Unit]
+Description=Link T3 to sandboxes every five minutes
+
+[Timer]
+OnStartupSec=1min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

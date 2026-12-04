@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print tailnet-policy.md with LOGIN filled into its policy's JSON lines
-# (the ones starting {"src" or {"action"), so the text explaining YOUR_LOGIN still reads
+# including tagOwners, so the text explaining YOUR_LOGIN still reads
 # right.
 # The login comes from inside the sandbox, so it's data, never program text:
 # a quoted bash replacement, with control characters dropped so it can't
@@ -12,6 +12,6 @@ set -euo pipefail
 login=${1:-}
 login=${login//[[:cntrl:]]/}
 while IFS= read -r line || [[ -n $line ]]; do
-  [[ -n $login && $line =~ ^[[:space:]]*\{\"(src|action)\" ]] && line=${line//YOUR_LOGIN/"$login"}
+  [[ -n $login && $line =~ ^[[:space:]]*(\{\"(src|action)\"|\"tagOwners\":) ]] && line=${line//YOUR_LOGIN/"$login"}
   printf '%s\n' "$line"
 done <"$(dirname "$0")/tailnet-policy.md"

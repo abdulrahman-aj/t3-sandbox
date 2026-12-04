@@ -3,13 +3,9 @@
 # tailnet devices on SSH or HTTPS; exit 2 if it can't tell. Passing proves
 # little (a firewall or a lost packet also times out, and other ports go
 # untried); the tailnet policy's test is what enforces isolation. Run by
-# `t3-sandbox doctor` and `t3-sandbox up`, which pass MESH: 1 when the host
-# sets T3_SANDBOX_MESH=1, whose policy lets sandboxes reach each other's T3
-# on 443. Host settings aren't visible in here, hence the argument.
-# Usage: isolated.sh [MESH]
+# `t3-sandbox doctor` and `t3-sandbox up`. Tailnet policy may allow HTTPS
+# between tagged sandboxes so T3 can link them.
 set -uo pipefail
-
-mesh=${1:-}
 
 # Separate steps, so a failed lookup exits 2 instead of probing nothing and
 # passing.
@@ -26,15 +22,18 @@ reached=0 unsure=0
 while read -r ip sandbox host; do
   [[ -n $ip ]] || continue
   for port in 22 443; do
-    [[ $mesh == 1 && $sandbox == true && $port == 443 ]] && continue
     # C locale, for bash's English error message.
     # shellcheck disable=SC2016 # the inner bash's arguments
     err=$(LC_ALL=C timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$ip" "$port" 2>&1)
     status=$?
     if ((status == 0)) || [[ $err == *"Connection refused"* ]]; then
-      echo "reaches $host ($ip) on port $port"
-      reached=1
-    elif ((status != 124)); then
+      if [[ $sandbox == true && $port == 443 ]]; then
+        echo "info  Mesh can reach $host ($ip) on port 443"
+      else
+        echo "reaches $host ($ip) on port $port"
+        reached=1
+      fi
+    elif ((status != 124)) && [[ $sandbox != true || $port != 443 ]]; then
       echo "can't probe $host ($ip) on port $port: ${err:-exit $status}" >&2
       unsure=1
     fi

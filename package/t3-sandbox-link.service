@@ -1,0 +1,7 @@
+[Unit]
+Description=Link T3 to sandboxes on the tailnet
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/share/t3-sandbox/host/link.sh
+TimeoutStartSec=4min

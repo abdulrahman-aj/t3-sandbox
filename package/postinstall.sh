@@ -4,6 +4,8 @@
 # chroot) enabling is all that can happen, and must not fail the install.
 set -e
 systemctl enable t3-sandbox-stay-awake.service
+# Global enablement takes effect when the user manager starts at login.
+systemctl --global enable t3-sandbox-link.timer
 if [ -d /run/systemd/system ]; then
   systemctl restart t3-sandbox-stay-awake.service
 fi

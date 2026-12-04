@@ -10,6 +10,7 @@
   gh,
   git,
   gnused,
+  jq,
   util-linux,
 }:
 stdenvNoCC.mkDerivation {
@@ -22,7 +23,7 @@ stdenvNoCC.mkDerivation {
       ../bin
       ../completions
       ../host
-      ../package/icons
+      ../package
       ../sandbox
     ];
   };
@@ -32,7 +33,8 @@ stdenvNoCC.mkDerivation {
   # exist; /usr/bin/env bash works on NixOS too.
   dontPatchShebangs = true;
   installPhase = ''
-    make install PREFIX=$out
+    # Stage the files even in an unsandboxed build with a user bus.
+    make install PREFIX=$out DESTDIR=/
     wrapProgram $out/bin/t3-sandbox --suffix PATH : ${
       lib.makeBinPath [
         coreutils
@@ -41,6 +43,7 @@ stdenvNoCC.mkDerivation {
         gh
         git
         gnused
+        jq
         util-linux
       ]
     }
