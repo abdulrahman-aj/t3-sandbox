@@ -30,6 +30,9 @@ check:
 	python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' host/tray.py
 	bash test/tailnet-policy.sh
 	bash test/https-connects.sh
+	bash test/sandbox-isolated.sh sandbox/isolated.sh
+	bash test/agent-config.sh
+	bash test/t3-settings.sh
 
 packages:
 	rm -rf out/packages && mkdir -p out/packages

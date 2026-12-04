@@ -1,8 +1,8 @@
 # shellcheck shell=sh
-# The agent's PATH, defined once for every way into the sandbox: login and
-# interactive shells (~/.profile and ~/.bashrc, from provision-user.sh), the
-# systemd user manager and so T3 (path-env-generator.sh), and `incus exec`
-# (BASH_ENV, from host/create.sh). Sourced by sh and bash, often on top of a
+# The agent's PATH and T3_SANDBOX, defined once for every way into the
+# sandbox: login and interactive shells (~/.profile and ~/.bashrc, from
+# provision-user.sh), the systemd user manager and so T3
+# (path-env-generator.sh), and `incus exec` (BASH_ENV, from host/create.sh). Sourced by sh and bash, often on top of a
 # PATH that already has these entries or that other scripts prepend to again
 # (Ubuntu's ~/.profile, Nix's profile script), so it also drops repeats.
 # Relative to HOME, so root gets its own directories, not the agent's.
@@ -31,3 +31,7 @@ while [ -n "$t3s_rest" ]; do
 done
 export PATH="$t3s_path"
 unset t3s_dir t3s_rest t3s_path
+# Tells tools they run in a t3-sandbox, such as a build that should run only
+# in one. A variable rather than a file to look for, so a container or VM the
+# agent starts here doesn't inherit it by accident.
+export T3_SANDBOX=1

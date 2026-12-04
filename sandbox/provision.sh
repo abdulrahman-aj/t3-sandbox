@@ -66,15 +66,22 @@ fi
 echo "$user ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/90-agent
 chmod 0440 /etc/sudoers.d/90-agent
 
-# The systemd user manager, and so T3 and every user unit, gets its PATH from
-# path.sh. Installed before the manager first starts; a running one rereads
+# The systemd user manager, and so T3 and every user unit, gets its PATH and
+# T3_SANDBOX from path.sh. Installed before the manager first starts; a running one rereads
 # generators on daemon-reload.
 chmod 0755 "$dir/path-env-generator.sh"
 install -d /etc/systemd/user-environment-generators
 ln -sfn "$dir/path-env-generator.sh" /etc/systemd/user-environment-generators/90-t3-sandbox-path
 # Keeps the T3 user service running without an open login session.
 loginctl enable-linger "$user"
-systemctl start "user@$(id -u "$user").service"
+# A running user manager keeps the groups it started with, and so would T3
+# and its agents; restarting it restarts T3, once, on the upgrade that added
+# the group.
+if [[ -n $regrouped ]]; then
+  systemctl restart "user@$(id -u "$user").service"
+else
+  systemctl start "user@$(id -u "$user").service"
+fi
 systemctl --user --machine="$user@" daemon-reload
 
 if ! command -v tailscale >/dev/null; then

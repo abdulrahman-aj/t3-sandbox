@@ -350,10 +350,11 @@ reach, or else DERP, which adds latency. Away from that LAN, the ACL doesn't cha
 Agents' `sudo apt install` never stops at a debconf question, Nix lets the agent use the binary caches that flakes
 declare once it accepts the flake's config, and mise trusts project configs under the agent's home. Every way in
 (`t3-sandbox shell`, `incus exec`, T3 and its agents) gets the same PATH, defined in `sandbox/path.sh`; `sudo`
-keeps Ubuntu's own.
+keeps Ubuntu's own. The same file sets `T3_SANDBOX=1`, so scripts and tools can tell they run in a sandbox.
 
 Agents are told where they are. [sandbox/AGENTS.md](sandbox/AGENTS.md) is a short note with the core rules: work
-here and never on other machines, the host and your devices are blocked, and which commands need you. It reaches
+here, never SSH elsewhere and delegate only through T3 to linked sandboxes, the host and your devices are blocked,
+and which commands need you. It reaches
 Claude, Codex and OpenCode through their system config, which adds to your agent-config's instructions instead of
 replacing them. The `t3-sandbox` skill ([sandbox/skills/t3-sandbox](sandbox/skills/t3-sandbox/SKILL.md)) holds the
 how-tos for updates, snapshots, VMs, the desktop and sending fixes as pull requests to this repo, and `up` links it
