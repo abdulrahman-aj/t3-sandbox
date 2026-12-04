@@ -39,6 +39,12 @@ settings=~/.t3/userdata/settings.json
 mkdir -p "${settings%/*}"
 # 0600, as T3 creates it.
 [[ -e $settings ]] || (umask 077 && : >"$settings")
+# T3 reloads on file changes and rereads before each save. A save that
+# lands between our read and rename can be lost. We accept that window
+# because stopping T3 would interrupt running agent turns.
+# https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/serverSettings.ts#L1413-L1416
+# https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/serverSettings.ts#L1228-L1235
+#
 # As T3 writes it: a new file beside the one a link points to, with its mode,
 # then renamed, so a full disk leaves the old file whole. An empty file reads
 # as {}; anything but one JSON object stops here rather than being replaced.
