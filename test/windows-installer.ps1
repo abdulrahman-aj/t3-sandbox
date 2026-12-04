@@ -35,9 +35,9 @@ function Assert-Setup([string]$agents) {
     $help = Invoke-Checked t3-sandbox help
   } finally { $env:Path = $path }
   $name = [regex]::Escape("$($env:COMPUTERNAME.ToLower())-win-sandbox")
-  Assert ($help -match "T3_SANDBOX_NAME\b.*\b$name\b") 'the Windows command uses the WSL sandbox name'
+  Assert ($help -match "^T3_SANDBOX_NAME\b.*\b$name\b") 'the Windows command uses the WSL sandbox name'
   if ($agents) {
-    Assert ($help -match "T3_SANDBOX_AGENTS\b[^):]*:\s*$agents\)") 'setup preserves the configured agent list'
+    Assert ($help -match "^T3_SANDBOX_AGENTS\b[^):]*:\s*$agents\)") 'setup preserves the configured agent list'
   }
 }
 
