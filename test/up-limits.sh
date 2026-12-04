@@ -12,6 +12,8 @@ mkdir -p "$tmp"/{bin,host,sandbox,fakes} "$T3_TEST_INCUS_STATE/config"
 sed 's|\[\[ ! -c /dev/kvm|[[ ! -c /dev/null|' "$repo/bin/t3-sandbox" >"$tmp/bin/t3-sandbox"
 sed 's|! -c /dev/[^ ]*|! -c /dev/null|g' "$repo/host/create.sh" >"$tmp/host/create.sh"
 cp "$repo"/host/{acl.yaml,profile.yaml,stay-awake.sh,limits.sh} "$tmp/host/"
+# Keep this test headless even on a development machine with a GPU.
+sed 's|/dev/dri/renderD|"$T3_TEST_INCUS_STATE"/renderD|' "$repo/host/render-nodes.sh" >"$tmp/host/render-nodes.sh"
 touch "$tmp"/host/{connect,sign-ins}.sh "$tmp/sandbox/pair.sh"
 export fake_incus=$repo/test/up-limits-incus.sh fake_bin=$tmp/fakes
 cat >"$fake_bin/sudo" <<'EOF'

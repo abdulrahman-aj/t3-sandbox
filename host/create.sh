@@ -109,6 +109,23 @@ for dev in kvm vsock vhost-vsock; do
   # the sandbox still starts, and `up` says what's wrong.
   incus config device add "$name" "vms-$dev" unix-char source="/dev/$dev" path="/dev/$dev" mode=0666 required=false >/dev/null
 done
+# shellcheck source=host/render-nodes.sh
+source "$repo/host/render-nodes.sh"
+if ((${#render_nodes[@]})); then
+  # Leave any configured device name or destination alone, including devices
+  # inherited from profiles. Two devices at one path can clash on restart.
+  occupied=$(incus list "$name" --format json | jq -r --arg name "$name" '
+    .[] | select(.name == $name) | .expanded_devices | to_entries[] |
+    .key, (.value | .path // (select(.type == "unix-char") | .source) // empty)')
+  occupied=$'\n'$occupied$'\n'
+  # Keep absent nodes registered as optional so Incus can hotplug them if
+  # they return. A newly numbered node gets a device on the next up.
+  for node in "${render_nodes[@]}"; do
+    dev=vms-${node##*/}
+    [[ $occupied == *$'\n'"$dev"$'\n'* || $occupied == *$'\n'"$node"$'\n'* ]] && continue
+    incus config device add "$name" "$dev" unix-char source="$node" path="$node" mode=0666 required=false >/dev/null
+  done
+fi
 # Re-provisioning a stopped sandbox needs it running.
 # CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.
 state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { print $2 }')
@@ -144,5 +161,9 @@ incus exec "${user_exec_flags[@]}" "$name" -- su - agent -c "bash $dest/provisio
 kvm='id -nG | grep -qw kvm && for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
 if ! incus exec "$name" -- su - agent -c "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$kvm")"; then
   echo "T3's agents in $name can't use /dev/kvm and vsock; restarting it may help: incus restart $name" >&2
+  exit 1
+fi
+if ((${#render_nodes[@]})) && ! render_nodes_work "$name"; then
+  echo "T3's agents in $name can't open the host's GPU render nodes" >&2
   exit 1
 fi
