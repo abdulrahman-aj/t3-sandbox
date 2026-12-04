@@ -36,7 +36,8 @@ These run on the host, as `t3-sandbox <command>`, so ask the user to run them:
 - `snapshot` before a risky change. A daily snapshot is taken at 03:00 and kept for two weeks.
 - `restore`, which lists snapshots or rolls the whole sandbox back to one.
 - `doctor`, which checks the sandbox, T3 and the sign-ins, and `up`, which re-provisions it.
-- `limits`, which shows or changes the memory limit (16 GiB by default), the CPU count and the CPU priority.
+- `limits`, which shows or changes the memory limit (by default 16 GiB, or three quarters of the host's RAM if
+  that's less), the CPU count and the CPU priority.
 
 Agent sign-ins are the user's too. They sign in from T3: Antigravity in its provider settings, and Claude, Codex
 and OpenCode Go in a T3 terminal (`claude auth login`, `codex login --device-auth`,

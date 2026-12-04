@@ -256,7 +256,7 @@ t3-sandbox limits                      # show limits and current use
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `memory` | A size such as `8GiB` or `512MiB` | `16GiB` |
+| `memory` | A size such as `8GiB` or `512MiB` | `16GiB`, or three quarters of the host's RAM if less |
 | `cpus` | A number up to the host's CPU count, or `all` | `all` |
 | `priority` | `low` or `normal` | `low` |
 
@@ -272,7 +272,10 @@ Each limit comes from the first of these that sets it:
 `t3-sandbox limits` and `t3-sandbox doctor` print each limit in effect, its setting and the sandbox's use. A `*`
 marks a limit set with `t3-sandbox limits`, and a `!` marks a setting that changed since it was applied.
 
-The memory limit is a ceiling, not a reservation: memory the sandbox doesn't use stays with the host. A limit
+The memory limit is a ceiling, not a reservation: memory the sandbox doesn't use stays with the host. The default
+never exceeds three quarters of the host's RAM, rounded down to a whole GiB, so a job that runs away is killed
+inside the sandbox while the host keeps a quarter for itself; on a 14 GiB laptop that's 10 GiB. A limit you set
+above the host's RAM still applies as set, since swap or zram can make room for it. A limit
 below the sandbox's use makes the kernel drop the sandbox's file cache. Below what its processes hold, the kernel
 would kill processes in the sandbox, maybe T3 or an agent, until the rest fits. So `t3-sandbox limits` refuses
 such a limit and says how much the sandbox needs; stop some work in the sandbox first or pick a bigger value. The

@@ -335,8 +335,15 @@ cpus_are() {
 }
 pid() { in_vm incus list test-sandbox --format csv --columns p; }
 host_cpus=$(in_vm nproc)
-# The defaults: 16 GiB, every CPU, and cpu.weight 1 (low priority).
-[[ $(cg memory.max) == 17179869184 && $(cg cpu.weight) == 1 ]]
+# The defaults: every CPU, cpu.weight 1 (low priority), and a memory limit of
+# 16 GiB or, on a host as small as this VM, less than its RAM, with room left
+# for the host.
+default_memory=$(cg memory.max)
+# shellcheck disable=SC2016 # awk's fields
+ram=$(($(in_vm awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo) * 1024))
+((default_memory <= 16 << 30 && default_memory < ram - (1 << 30) && default_memory >= ram / 2)) ||
+  fail "the default memory limit is $default_memory bytes on a host with $ram"
+[[ $(cg cpu.weight) == 1 ]]
 cpus_are "$host_cpus"
 init=$(pid)
 limits memory=4GiB cpus=2 priority=normal
@@ -370,7 +377,7 @@ in_vm env T3_SANDBOX_NAME=test-sandbox T3_SANDBOX_MEMORY=6GiB t3-sandbox limits 
 cpus_are "$host_cpus"
 in_vm incus profile unset t3-sandbox limits.memory
 limits reset
-[[ $(cg memory.max) == 17179869184 ]]
+[[ $(cg memory.max) == "$default_memory" ]]
 limits
 in_vm bash /root/t3-sandbox/test/cpu-priority.sh test-sandbox
 # Upgrading from 0.1.2, `up` gives every instance that inherits the memory
@@ -388,7 +395,7 @@ in_vm incus exec test-sandbox -- su - agent -c \
   'claude --version && opencode --version && ! codex --version && ! agy --version' >/dev/null 2>&1
 [[ $(in_vm bash "$share/host/sign-ins.sh" test-sandbox claude,opencode doctor </dev/null | wc -l) == 2 ]]
 [[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
-[[ $(cg memory.max) == 17179869184 ]]
+[[ $(cg memory.max) == "$default_memory" ]]
 cpus_are 2
 limits reset
 in_vm incus delete legacy
