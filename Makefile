@@ -33,6 +33,7 @@ check:
 	bash test/sandbox-isolated.sh sandbox/isolated.sh
 	bash test/agent-config.sh
 	bash test/t3-settings.sh
+	bash test/serve-t3.sh
 
 packages:
 	rm -rf out/packages && mkdir -p out/packages
