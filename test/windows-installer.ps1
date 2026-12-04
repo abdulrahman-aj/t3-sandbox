@@ -53,7 +53,7 @@ $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'wind
 $send = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Send-Distro' }, $true)
 . ([scriptblock]::Create($send.Extent.Text))
 $OutputEncoding = New-Object System.Text.UTF8Encoding $false
-Send-Distro 'exit 0' agent 'sh -e'
+Assert ($null -eq (Send-Distro 'exit 0' agent 'sh -e')) 'a command sent through WSL stdin runs quietly'
 
 # A setting without a final newline must survive setup adding the name.
 Invoke-InDistro sh -c "printf 'T3_SANDBOX_AGENTS=codex' > /home/agent/.config/t3-sandbox/config"
@@ -61,7 +61,11 @@ Invoke-InDistro sh -c "printf 'T3_SANDBOX_AGENTS=codex' > /home/agent/.config/t3
 # A needless restart interrupts work in the running distro.
 $init = Get-InitStart
 foreach ($mode in 'setup', 'update') {
-  if ($mode -eq 'update') { Invoke-Install -Update } else { Invoke-Install }
+  & {
+    if ($mode -eq 'update') { Invoke-Install -Update } else { Invoke-Install }
+  } | Tee-Object -Variable rerun
+  # Changing .wslconfig while WSL runs asks the user to restart it.
+  Assert (-not ($rerun -match 'WSL is running')) "another $mode leaves .wslconfig alone"
   Assert ((Get-InitStart) -eq $init) "another $mode leaves the distro running"
   Assert-Setup codex
 }
