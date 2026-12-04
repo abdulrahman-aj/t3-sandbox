@@ -250,6 +250,15 @@ restart_sandbox() {
   in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
 }
 vms_work as_agent_service
+# An agent older than doctor expects, under the "latest" that mise.toml asks
+# for: here an OpenCode from before --standalone, which doctor's check fails
+# on and names up as the fix. The up below updates it.
+# shellcheck disable=SC2016 # expanded in the sandbox
+if ! as_agent 'mise uninstall --all opencode && mise use -g opencode@1.19.6 &&
+  sed -i "s/^opencode = .*/opencode = \"latest\"/" ~/.config/mise/config.toml' >/dev/null 2>&1 ||
+  as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' >/dev/null; then
+  fail "couldn't set up an OpenCode that doctor's check fails on"
+fi
 # A sandbox from before VMs were always on: agent isn't in the kvm group, and
 # after a boot the devices are 0660 group kvm, so T3's agents can't use them.
 # up repairs that without a restart of the sandbox.
@@ -258,6 +267,7 @@ restart_sandbox
 if as_agent_service 'exec 3<>/dev/kvm' 2>/dev/null; then fail "T3's agents opened /dev/kvm without the kvm group"; fi
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 vms_work as_agent_service
+as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' || fail "up didn't update an outdated OpenCode"
 # An upgrade interrupted after it added the group, or a sandbox that had
 # T3_SANDBOX_VMS=1 and never restarted: agent is in the kvm group, but its
 # user manager started without it. up restarts the manager.

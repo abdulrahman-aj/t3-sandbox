@@ -30,12 +30,17 @@ done
 
 # The chosen agent CLIs, plus uv for Python projects and yq for YAML.
 # mise's yq is mikefarah's jq-like one, not Ubuntu's Python wrapper of the
-# same name. Agents can add more with `mise use -g`. Retried because mise
-# checks some tools' signatures against Sigstore, whose TUF CDN sometimes
-# fails a request; verification stays on, and a lasting failure still stops
-# provisioning after the third try.
+# same name. Agents can add more with `mise use -g`.
+# Each agent as @latest, so `up` updates an older one as the nightly `mise
+# upgrade` does (update.sh): a bare name is satisfied by whatever version is
+# installed. mise.toml says "latest" either way. doctor names `up` as the
+# fix for an outdated agent, such as an OpenCode without the --standalone
+# that sandbox/agents-told.sh uses.
+# Retried because mise checks some tools' signatures against Sigstore, whose
+# TUF CDN sometimes fails a request; verification stays on, and a lasting
+# failure still stops provisioning after the third try.
 for try in 1 2 3; do
-  mise use -g node@lts "${agents[@]}" uv yq && break
+  mise use -g node@lts "${agents[@]/%/@latest}" uv yq && break
   ((try < 3)) || exit 1
   sleep 10
 done
