@@ -6,11 +6,14 @@ set -euo pipefail
 # config from a non-terminal stdin, so an agent's open pipe would stall them.
 exec </dev/null
 
-name=${1:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY [AGENTS]]}
-image=${2:?usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY [AGENTS]]}
+usage="usage: create.sh NAME IMAGE [MEMORY CPUS PRIORITY [AGENTS [KEY=VALUE...]]]"
+name=${1:?$usage}
+image=${2:?$usage}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 settings=("${3-}" "${4-}" "${5-}")
 agents=${6-}
+overrides=()
+for answer in "${@:7}"; do overrides+=(--config "user.t3-sandbox.$answer"); done
 
 # Checked before anything changes. The host's Incus loads vhost_vsock (and
 # with it /dev/vsock) when it starts, if /dev/kvm exists then.
@@ -54,8 +57,7 @@ incus network set t3-sandbox security.acls=t3-sandbox security.acls.default.egre
   security.acls.default.ingress.action=allow
 incus profile show t3-sandbox >/dev/null 2>&1 || incus profile create t3-sandbox
 limits() { bash "$repo/host/limits.sh" "$name" "${settings[@]}" sync; }
-# Before the profile edit, so an invalid setting stops `up` before it changes
-# anything.
+# Check an existing sandbox's limits before editing its profile.
 if incus info "$name" >/dev/null 2>&1; then limits; fi
 # 0.1.2 and older put the memory limit on this profile, which is shared by
 # name, and the edit below removes it. So every instance still inheriting it,
@@ -78,8 +80,9 @@ fi
 incus profile edit t3-sandbox <"$repo/host/profile.yaml"
 
 if ! incus info "$name" >/dev/null 2>&1; then
-  # Created stopped, so it starts with its limits.
-  incus create "$image" "$name" --profile default --profile t3-sandbox
+  # Save the answers at creation, so a retry after a provisioning failure
+  # still has them. Created stopped, so it starts with its limits.
+  incus create "$image" "$name" --profile default --profile t3-sandbox "${overrides[@]}"
   limits
 fi
 # A NIC set on the sandbox itself overrides the profile's, and with it the

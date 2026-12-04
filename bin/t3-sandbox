@@ -82,6 +82,8 @@ T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_MEMORY (16GiB, or less on a smaller host),
 T3_SANDBOX_CPUS (all), T3_SANDBOX_CPU_PRIORITY (low),
 T3_SANDBOX_STAY_AWAKE (0 lets the host sleep when idle),
 T3_SANDBOX_AGENTS (default: $agents).
+On first creation in a terminal, up asks for any unset memory and CPU limits.
+Use up --no-prompt to skip those questions.
 Tailnet policy controls SSH into sandboxes and whether they can link to one another
 (host/tailnet-policy.md).
 
@@ -119,6 +121,8 @@ case $cmd in
   up)
     # Before anything changes, so a typo doesn't cost a full provisioning pass.
     bash "$root/host/stay-awake.sh" check "${T3_SANDBOX_STAY_AWAKE:-}"
+    limits=(bash "$root/host/limits.sh" "$name" "${settings[@]}")
+    "${limits[@]}" check
     # Agents run VMs (host tests, QEMU) in every sandbox, so there's no
     # sandbox without KVM; host/create.sh passes it in.
     if [[ ! -c /dev/kvm ]]; then
@@ -133,11 +137,23 @@ case $cmd in
         *) echo "T3_SANDBOX_AGENTS: unknown agent $agent (choose from claude, codex, agy, opencode)" >&2; exit 1 ;;
       esac
     done
+    overrides=()
+    if [[ ${1-} != --no-prompt && -t 0 && -t 1 ]]; then
+      ask=()
+      [[ -v T3_SANDBOX_MEMORY ]] || ask+=(memory)
+      [[ -v T3_SANDBOX_CPUS ]] || ask+=(cpus)
+      if ((${#ask[@]})) &&
+        ! { command -v incus >/dev/null && as_incus incus info "$name" </dev/null >/dev/null 2>&1; }; then
+        # Keep the questions on the terminal while capturing the answers.
+        { answers=$("${limits[@]}" prompt "${ask[@]}" 2>&3); } 3>&1
+        if [[ -n $answers ]]; then mapfile -t overrides <<<"$answers"; fi
+      fi
+    fi
     # Host setup only until its last step (the bridge) exists, so a repair
     # needs no sudo and an interrupted setup runs again. Probed with the
     # group, which a NixOS rebuild grants before the shell has it.
     as_incus incus network show incusbr0 >/dev/null 2>&1 || sudo bash "$root/host/setup.sh" "$USER" "$pool_size"
-    as_incus bash "$root/host/create.sh" "$name" "$image" "${settings[@]}" "$agents"
+    as_incus bash "$root/host/create.sh" "$name" "$image" "${settings[@]}" "$agents" "${overrides[@]}"
     as_incus bash "$root/host/stay-awake.sh" set "$name" "${T3_SANDBOX_STAY_AWAKE:-}"
     # An argument, not the environment, which sudo resets in as_incus.
     as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"

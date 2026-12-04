@@ -60,7 +60,7 @@ case ${1-} in
       exit 1
     fi
     echo "+ t3-sandbox up"
-    "$t3_sandbox" up
+    "$t3_sandbox" up --no-prompt
     ;;
   *)
     echo "usage: upgrade.sh command | run T3_SANDBOX" >&2

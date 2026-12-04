@@ -254,7 +254,7 @@ $updateItem = $menu.Items.Add('Update', $null, {
     # the administrator prompt and the boot task restart when only the
     # distro's package changed.
     if ($script:status.update -eq 'release') { Open-Terminal "& ([scriptblock]::Create((Invoke-RestMethod '$site/install.ps1'))) -Update" }
-    else { Open-Terminal "& '$wsl' -d $distro --exec t3-sandbox up" }
+    else { Open-Terminal "& '$wsl' -d $distro --exec t3-sandbox up --no-prompt" }
   })
 $updateItem.Visible = $false
 $menu.Items.Add('Doctor', $null, { Open-Terminal "& '$wsl' -d $distro --exec t3-sandbox doctor" }) | Out-Null

@@ -24,6 +24,7 @@
             curl
             python3
             jq
+            util-linux
             git
             # make packages, and the release workflow's signing and repos
             nfpm

@@ -5,23 +5,21 @@
 #
 # Three layers, each overriding the one before: built-in defaults, settings
 # (T3_SANDBOX_MEMORY, T3_SANDBOX_CPUS, T3_SANDBOX_CPU_PRIORITY), and
-# overrides from `t3-sandbox limits KEY=VALUE`. Everything lives on the
-# instance, so one sandbox's limits never touch another's: the limits Incus
-# applies, and each override in a user.t3-sandbox.KEY key, which outlasts
-# `up` until `t3-sandbox limits reset` removes it. `up` and every change
-# apply the overrides and the current settings.
+# overrides from the first `up` or `t3-sandbox limits KEY=VALUE`. The instance
+# stores the limits Incus applies and the overrides in user.t3-sandbox.KEY,
+# so one sandbox's overrides never touch another's. They outlast `up` until
+# `t3-sandbox limits reset` removes them. `up` and every change apply the
+# overrides and the current settings.
 #
 # Usage: limits.sh NAME MEMORY CPUS PRIORITY sync
 #        limits.sh NAME MEMORY CPUS PRIORITY cli [reset] [KEY=VALUE...]
+#        limits.sh NAME MEMORY CPUS PRIORITY check
+#        limits.sh NAME MEMORY CPUS PRIORITY prompt KEY...
 # MEMORY, CPUS and PRIORITY are the settings; empty means the default. cli
 # with no arguments shows the limits; sync applies them (for create.sh).
 set -euo pipefail
-# incus reads YAML config from a non-terminal stdin, so an agent's open pipe
-# would stall it.
-exec </dev/null
-
 usage="usage: t3-sandbox limits [reset] [memory=SIZE] [cpus=N|all] [priority=low|normal]"
-name=${1:?usage: limits.sh NAME MEMORY CPUS PRIORITY sync|cli [ARG...]}
+name=${1:?usage: limits.sh NAME MEMORY CPUS PRIORITY sync|cli|check|prompt [ARG...]}
 shift
 die() { echo "t3-sandbox limits: $*" >&2; exit 1; }
 
@@ -82,6 +80,28 @@ done
 
 reset='' wants=()
 case ${1-} in
+  check) exit 0 ;;
+  prompt)
+    shift
+    for key in "$@"; do
+      case $key in
+        memory) question="Memory limit [$default_memory]" ;;
+        cpus) question="CPUs [all $host_cpus]" ;;
+        *) die "cannot prompt for '$key'" ;;
+      esac
+      while IFS= read -r -p "$question: " value && [[ -n $value ]]; do
+        err=$(invalid "$key" "$key" "$value")
+        if [[ -n $err ]]; then
+          echo "t3-sandbox limits: $err" >&2
+          continue
+        fi
+        [[ $key != cpus || $value != "$host_cpus" ]] || value=all
+        printf '%s=%s\n' "$key" "$value"
+        break
+      done
+    done
+    exit 0
+    ;;
   sync)
     shift
     (($# == 0)) || die "sync takes no arguments"
@@ -107,6 +127,10 @@ case ${1-} in
     ;;
   *) die "unknown action '${1-}'" ;;
 esac
+
+# incus reads YAML config from a non-terminal stdin, so an agent's open pipe
+# would stall it.
+exec </dev/null
 
 # Our value of KEY from Incus's VALUE, the reverse of incus_value.
 ours() {
@@ -240,7 +264,7 @@ if [[ $action == sync ]]; then
   for key in "${keys[@]}"; do
     [[ -z ${override[$key]} ]] || kept+=" $key=${override[$key]}"
   done
-  [[ -z $kept ]] || echo "Overrides from t3-sandbox limits stay:$kept. t3-sandbox limits reset removes them."
+  [[ -z $kept ]] || echo "Limit overrides stay:$kept. t3-sandbox limits reset removes them."
   exit 0
 fi
 
@@ -269,5 +293,5 @@ for key in "${keys[@]}"; do
   marks+=$mark
   row "$key" "${effective[$key]}$mark" "${setting[$key]}" "${use[$key]}"
 done
-[[ $marks != *'*'* ]] || echo "* Set with t3-sandbox limits. t3-sandbox limits reset goes back to the setting."
+[[ $marks != *'*'* ]] || echo "* Override. t3-sandbox limits reset goes back to the setting."
 [[ $marks != *'!'* ]] || echo "! The setting changed since it was applied. t3-sandbox limits reset applies it."
