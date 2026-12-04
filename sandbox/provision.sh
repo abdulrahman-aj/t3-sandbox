@@ -51,13 +51,11 @@ fi
 
 # kvm: each time the sandbox boots, Ubuntu's udev and tmpfiles rules make
 # /dev/kvm and /dev/vhost-vsock 0660 group kvm (host/create.sh passes them in).
-regrouped=
 if ! id "$user" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash --groups sudo,docker,kvm "$user"
 elif [[ " $(id -nG "$user") " != *" kvm "* ]]; then
   # A sandbox from before VMs were always on, where useradd was skipped.
   usermod -aG kvm "$user"
-  regrouped=1
 fi
 # Full permission inside the sandbox so agents never stop to ask; the
 # container is the boundary. sudo keeps Ubuntu's secure_path: the agent's
@@ -75,12 +73,18 @@ ln -sfn "$dir/path-env-generator.sh" /etc/systemd/user-environment-generators/90
 # Keeps the T3 user service running without an open login session.
 loginctl enable-linger "$user"
 # A running user manager keeps the groups it started with, and so would T3
-# and its agents; restarting it restarts T3, once, on the upgrade that added
-# the group.
-if [[ -n $regrouped ]]; then
-  systemctl restart "user@$(id -u "$user").service"
+# and its agents. Decided from the manager's own groups, not from whether
+# usermod just ran: an upgrade interrupted after it, or a sandbox that had
+# T3_SANDBOX_VMS=1 and never restarted, has the group in /etc/group but not
+# in the manager. Restarting it restarts T3, once.
+unit=user@$(id -u "$user").service
+pid=$(systemctl show --property MainPID --value "$unit")
+kvm=$(getent group kvm | cut -d: -f3)
+if ((pid)) && ! awk -v g="$kvm" '$1 == "Groups:" { for (i = 2; i <= NF; i++) if ($i == g) found = 1 }
+    END { exit !found }' "/proc/$pid/status"; then
+  systemctl restart "$unit"
 else
-  systemctl start "user@$(id -u "$user").service"
+  systemctl start "$unit"
 fi
 systemctl --user --machine="$user@" daemon-reload
 

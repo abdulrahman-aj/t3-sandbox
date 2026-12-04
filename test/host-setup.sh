@@ -258,6 +258,16 @@ restart_sandbox
 if as_agent_service 'exec 3<>/dev/kvm' 2>/dev/null; then fail "T3's agents opened /dev/kvm without the kvm group"; fi
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 vms_work as_agent_service
+# An upgrade interrupted after it added the group, or a sandbox that had
+# T3_SANDBOX_VMS=1 and never restarted: agent is in the kvm group, but its
+# user manager started without it. up restarts the manager.
+in_vm incus exec test-sandbox -- gpasswd -d agent kvm >/dev/null
+# shellcheck disable=SC2016 # expanded in the sandbox
+in_vm incus exec test-sandbox -- sh -c 'systemctl restart "user@$(id -u agent).service"'
+in_vm incus exec test-sandbox -- usermod -aG kvm agent
+if as_agent_service 'exec 3<>/dev/kvm' 2>/dev/null; then fail "a user manager without the kvm group opened /dev/kvm"; fi
+in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+vms_work as_agent_service
 # T3 and its agents know they're in a sandbox.
 # shellcheck disable=SC2016 # expanded in the sandbox
 as_agent '[ "$T3_SANDBOX" = 1 ]' || fail "a login lacks T3_SANDBOX"
