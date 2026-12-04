@@ -84,9 +84,11 @@ policy, usually YOUR_LOGIN in the policy guide. The tailnet needs MagicDNS and H
 
 Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for what needs you:
 
-1. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
+1. On first creation, choose memory and CPU limits for any settings you left unset. Press Enter to use the
+   displayed default. The Windows installer uses `up --no-prompt` to skip these questions.
+2. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
    run `t3-sandbox up` again, since Incus can't start until then.
-2. A Tailscale login link for the sandbox's own device, tagged `tag:t3-sandbox` so it can't reach your other
+3. A Tailscale login link for the sandbox's own device, tagged `tag:t3-sandbox` so it can't reach your other
    devices. Until your tailnet policy allows the tag and lets your devices reach the sandbox's HTTPS address,
    `up` stops and prints the change to make ([host/tailnet-policy.md](host/tailnet-policy.md)); make it, then run
    `up` again. `up` checks that address from this host, so on a host that isn't on the tailnet it only says it
@@ -297,15 +299,17 @@ t3-sandbox limits                      # show limits and current use
 
 Each limit comes from the first of these that sets it:
 
-1. `t3-sandbox limits KEY=VALUE`. Incus stores it on the sandbox, and `up` leaves it alone. `t3-sandbox limits
-   reset` removes it, and so does asking for the setting's own value.
+1. An answer you type at the first `up` or a change from `t3-sandbox limits KEY=VALUE`. Incus stores the override
+   on that sandbox, so later runs keep it and other sandboxes sharing your config file use their own limits.
+   `t3-sandbox limits reset` removes overrides. Setting a key to its configured value with `t3-sandbox limits`
+   removes that key's override.
 2. The settings `T3_SANDBOX_MEMORY`, `T3_SANDBOX_CPUS` and `T3_SANDBOX_CPU_PRIORITY`. `up` and every change with
    `t3-sandbox limits` apply them, so after you edit the config file, `t3-sandbox limits reset` applies it without
    a full `up`.
 3. The defaults above.
 
 `t3-sandbox limits` and `t3-sandbox doctor` print each limit in effect, its setting and the sandbox's use. A `*`
-marks a limit set with `t3-sandbox limits`, and a `!` marks a setting that changed since it was applied.
+marks an override, and a `!` marks a setting that changed since it was applied.
 
 The memory limit is a ceiling, not a reservation: memory the sandbox doesn't use stays with the host. The default
 never exceeds three quarters of the host's RAM, rounded down to a whole GiB (or a MiB below 1 GiB), so a job that

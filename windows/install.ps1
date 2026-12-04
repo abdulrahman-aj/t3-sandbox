@@ -343,7 +343,7 @@ function Install-PackageOnly {
   if (-not $SetupOnly) {
     if (Confirm-Kvm) {
       Write-Step 'Running t3-sandbox up'
-      Invoke-Distro agent t3-sandbox up
+      Invoke-Distro agent t3-sandbox up --no-prompt
     }
     if (-not (Test-Admin)) { Invoke-Tray }
   }
@@ -568,7 +568,7 @@ function Install-Sandbox {
   if (-not $SetupOnly) {
     if (-not (Confirm-Kvm)) { return }
     Write-Step 'Running t3-sandbox up'
-    Invoke-Distro agent t3-sandbox up
+    Invoke-Distro agent t3-sandbox up --no-prompt
     Write-Host ''
     Write-Host 'Done. In a new terminal, `t3-sandbox` works as on Linux: shell, doctor, limits, pair, snapshot.'
     # A relaunch's parent starts the tray; an elevated tray would open

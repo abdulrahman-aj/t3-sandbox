@@ -47,6 +47,7 @@ check:
 	bash test/link.sh
 	bash test/install-link.sh
 	bash test/obsolete-settings.sh
+	bash test/up-limits.sh
 
 packages:
 	rm -rf out/packages && mkdir -p out/packages
