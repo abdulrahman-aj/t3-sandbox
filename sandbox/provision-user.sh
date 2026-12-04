@@ -30,20 +30,32 @@ done
 
 # The chosen agent CLIs, plus uv for Python projects and yq for YAML.
 # mise's yq is mikefarah's jq-like one, not Ubuntu's Python wrapper of the
-# same name. Agents can add more with `mise use -g`.
-# Each agent as @latest, so `up` updates an older one as the nightly `mise
-# upgrade` does (update.sh): a bare name is satisfied by whatever version is
-# installed. mise.toml says "latest" either way. doctor names `up` as the
-# fix for an outdated agent, such as an OpenCode without the --standalone
-# that sandbox/agents-told.sh uses.
+# same name. Agents can add more with `mise use -g`, and pin versions there.
+# Only what mise.toml lacks goes through `mise use`, which would rewrite a
+# pin (opencode = "2.3.0") to the version it's given.
 # Retried because mise checks some tools' signatures against Sigstore, whose
 # TUF CDN sometimes fails a request; verification stays on, and a lasting
 # failure still stops provisioning after the third try.
+tools=(node@lts "${agents[@]}" uv yq)
+configured=$(mise ls --global --json | jq -r 'keys[]')
+new=()
+for tool in "${tools[@]}"; do
+  grep -qx "${tool%@*}" <<<"$configured" || new+=("$tool")
+done
 for try in 1 2 3; do
-  mise use -g node@lts "${agents[@]/%/@latest}" uv yq && break
+  ((${#new[@]} == 0)) || mise use -g "${new[@]}" && break
   ((try < 3)) || exit 1
   sleep 10
 done
+# The rest installed as mise.toml asks, and the agents updated as the
+# nightly update does (update.sh), both keeping pins. doctor names `up` as
+# the fix for an outdated agent, such as an OpenCode without the
+# --standalone that sandbox/agents-told.sh uses. Not fatal: both need a
+# registry for anything not installed yet, including a newer "latest", and
+# one that can't be reached mustn't stop the rest of `up`. doctor reports
+# an agent that's missing or stays too old.
+{ mise install "${tools[@]%@*}" && mise upgrade "${agents[@]}"; } ||
+  echo "Couldn't install or update the agent CLIs; the nightly update tries again." >&2
 # An agent dropped from the list is removed too, so the sandbox has the ones
 # you chose whether it's new or not. Only those in the config: unuse warns
 # about the others.
