@@ -6,6 +6,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dir = Join-Path $env:LOCALAPPDATA 't3-sandbox'
+$distro = 't3-sandbox'
 $wsl = "$env:ProgramFiles\WSL\wsl.exe"
 $env:WSL_UTF8 = '1'
 
@@ -16,14 +17,14 @@ function Invoke-Checked {
   if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
 }
 function Invoke-Install { Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\windows\install.ps1" -SetupOnly @args }
-function Invoke-InDistro { Invoke-Checked $wsl -d t3-sandbox -u root --exec @args }
+function Invoke-InDistro { Invoke-Checked $wsl -d $distro -u root --exec @args }
 function Assert($ok, [string]$what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
 
 function Get-InitStart { Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat }
 
 function Assert-Setup([string]$agents) {
   Assert ((Invoke-InDistro cat /proc/1/comm) -eq 'systemd') 'systemd runs the distro'
-  Assert ((Invoke-Checked $wsl -d t3-sandbox --exec id -un) -eq 'agent') 'agent is the default user'
+  Assert ((Invoke-Checked $wsl -d $distro --exec id -un) -eq 'agent') 'agent is the default user'
   Assert ((Invoke-InDistro cat /sys/class/net/eth0/mtu) -eq '1340') 'eth0 MTU is 1340'
   # This shell predates setup, so use the PATH a new terminal would inherit.
   $path = $env:Path
@@ -46,12 +47,23 @@ Invoke-Install | Tee-Object -Variable first
 Assert (-not ($first -match 'WSL is running')) 'with no distro running, setup doesn''t say WSL is running'
 Assert-Setup
 
+# Bash can survive a BOM before the setup script's opening comment, but gh
+# rejects a token with that prefix. Exercise the same pipe without a login.
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'windows/install.ps1'), [ref]$null, [ref]$null)
+$send = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Send-Distro' }, $true)
+. ([scriptblock]::Create($send.Extent.Text))
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
+Send-Distro 'exit 0' agent 'sh -e'
+
+# A setting without a final newline must survive setup adding the name.
+Invoke-InDistro sh -c "printf 'T3_SANDBOX_AGENTS=codex' > /home/agent/.config/t3-sandbox/config"
+
 # A needless restart interrupts work in the running distro.
 $init = Get-InitStart
 foreach ($mode in 'setup', 'update') {
   if ($mode -eq 'update') { Invoke-Install -Update } else { Invoke-Install }
   Assert ((Get-InitStart) -eq $init) "another $mode leaves the distro running"
-  Assert-Setup
+  Assert-Setup codex
 }
 
 # Task Scheduler's default skips a task on battery; both tasks share settings.
@@ -60,11 +72,9 @@ Assert ($settings.DisallowStartIfOnBatteries -eq $false -and $settings.StopIfGoi
 
 # A run interrupted while it changes wsl.conf must still restart the distro
 # when retried. Here the run fails at the restart marker, made unwritable,
-# which is the step that brackets the wsl.conf write. And a config whose last
-# line has no newline must keep that line whole.
+# which must succeed before setup writes wsl.conf.
 $init = Get-InitStart
 Invoke-InDistro sh -c "sed -i '/^default=/d' /etc/wsl.conf && rm -f /var/lib/t3-sandbox/wsl-conf-pending && chattr +i /var/lib/t3-sandbox"
-Invoke-InDistro sh -c "printf 'T3_SANDBOX_AGENTS=codex' > /home/agent/.config/t3-sandbox/config"
 $failed = $false
 try { Invoke-Install } catch { $failed = $true }
 Assert $failed 'the interrupted run fails'
