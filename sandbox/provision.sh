@@ -82,8 +82,8 @@ install -d /etc/systemd/user-environment-generators
 ln -sfn "$dir/path-env-generator.sh" /etc/systemd/user-environment-generators/90-t3-sandbox-path
 # Keeps the T3 user service running without an open login session.
 loginctl enable-linger "$user"
-# An interrupted upgrade may have added the group in /etc/group already.
-# Check the manager's actual groups, since restarting it restarts T3.
+# An interrupted upgrade can leave the group in /etc/group while the running
+# manager still has its old groups. Check the manager before restarting T3.
 unit=user@$(id -u "$user").service
 pid=$(systemctl show --property MainPID --value "$unit")
 if ((pid)); then

@@ -291,7 +291,7 @@ in_vm mknod /dev/dri/renderD190 c 1 3
 in_vm mknod /dev/dri/renderD191 c 1 5
 in_vm mknod /dev/dri/card199 c 1 7
 render_gid=$(in_vm incus exec test-sandbox -- getent group render | cut -d: -f3)
-in_vm incus config device add test-sandbox custom-render unix-char \
+in_vm incus config device add test-sandbox vms-renderD190 unix-char \
   source=/dev/dri/renderD190 path=/dev/dri/renderD190 mode=0660 gid="$render_gid" required=false
 # A sandbox from before VMs were always on: agent isn't in the kvm group, and
 # after a boot the devices are 0660 group kvm, so T3's agents can't use them.

@@ -111,21 +111,13 @@ for dev in kvm vsock vhost-vsock; do
 done
 # shellcheck source=host/render-nodes.sh
 source "$repo/host/render-nodes.sh"
-if ((${#render_nodes[@]})); then
-  # Leave any configured device name or destination alone, including devices
-  # inherited from profiles. Two devices at one path can clash on restart.
-  occupied=$(incus list "$name" --format json | jq -r --arg name "$name" '
-    .[] | select(.name == $name) | .expanded_devices | to_entries[] |
-    .key, (.value | .path // (select(.type == "unix-char") | .source) // empty)')
-  occupied=$'\n'$occupied$'\n'
-  # Keep absent nodes registered as optional so Incus can hotplug them if
-  # they return. A newly numbered node gets a device on the next up.
-  for node in "${render_nodes[@]}"; do
-    dev=vms-${node##*/}
-    [[ $occupied == *$'\n'"$dev"$'\n'* || $occupied == *$'\n'"$node"$'\n'* ]] && continue
-    incus config device add "$name" "$dev" unix-char source="$node" path="$node" mode=0666 required=false >/dev/null
-  done
-fi
+# Keep absent nodes registered as optional so Incus can hotplug them if
+# they return. A newly numbered node gets a device on the next up.
+for node in "${render_nodes[@]}"; do
+  dev=vms-${node##*/}
+  [[ $'\n'$devices == *$'\n'$dev:[[:space:]]* ]] && continue
+  incus config device add "$name" "$dev" unix-char source="$node" path="$node" mode=0666 required=false >/dev/null
+done
 # Re-provisioning a stopped sandbox needs it running.
 # CSV status comes from the API untranslated; awk reads all input, so no SIGPIPE.
 state=$(incus list --format csv --columns ns | awk -F, -v n="$name" '$1 == n { print $2 }')
