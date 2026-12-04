@@ -9,26 +9,29 @@ unit=t3-sandbox-desktop.service
 # The unit's RuntimeDirectory.
 state=${XDG_RUNTIME_DIR:?run as the agent user, as in su - agent}/t3-sandbox-desktop
 backend=http://127.0.0.1:6080
+port=8443
 # Installed on first use rather than by provisioning: 530 MB that
 # sandboxes which never use the desktop don't carry. XFCE's core parts
 # without its file manager, whose thumbnailer pulls in Ghostscript.
 packages=(tigervnc-standalone-server tigervnc-tools novnc websockify dbus-x11 xfce4-session xfwm4
   xfce4-panel xfdesktop4 xfce4-terminal xdotool scrot)
 
-# The tailnet address is https://$dns/desktop/, beside T3's "/" on the same
-# port, so it's reachable wherever T3 is. Empty when Tailscale isn't
-# connected (as in the tests), which leaves the desktop local only.
+# The tailnet address is https://$dns:8443/, a Serve port of its own rather
+# than a path beside T3 on 443, so the tailnet policy can keep it to your
+# devices while other sandboxes reach T3 (T3_SANDBOX_MESH). Empty when
+# Tailscale isn't connected (as in the tests), which leaves the desktop local
+# only.
 # Timeouts throughout, so a stuck tailscaled can't hang the desktop's start
 # or stop.
 dns=$(timeout 10 tailscale status --json 2>/dev/null |
   jq -r 'select(.BackendState == "Running") | .Self.DNSName // empty' 2>/dev/null || true)
 dns=${dns%.}
-# The desktop's backend if Serve has the path, empty if not; fails when it
+# The desktop's backend if Serve publishes it, empty if not; fails when it
 # can't tell.
 handler() {
   local json
   json=$(timeout 10 tailscale serve status --json 2>/dev/null) || return 1
-  jq -r --arg web "$dns:443" '.Web[$web].Handlers["/desktop"].Proxy // empty' <<<"$json" 2>/dev/null
+  jq -r --arg web "$dns:$port" '.Web[$web].Handlers["/"].Proxy // empty' <<<"$json" 2>/dev/null
 }
 # Serve refuses a write while another client changes its config, so tried
 # a few times.
@@ -40,22 +43,22 @@ serve() {
   done
   return 1
 }
-# Both run from the unit, so the path follows the desktop however it stops,
-# and again from start and stop, which repairs a path the unit failed to
+# Both run from the unit, so the port follows the desktop however it stops,
+# and again from start and stop, which repairs a port the unit failed to
 # change.
 publish() {
   local h
   [[ -n $dns ]] || return 0
   h=$(handler) || h=
-  [[ $h == "$backend" ]] || serve --bg --https=443 --set-path=/desktop "$backend"
+  [[ $h == "$backend" ]] || serve --bg --https="$port" "$backend"
 }
-# Removes the path unless Serve says it's gone, so a status that fails
-# can't pass for a removed path.
+# Removes the port unless Serve says it's gone, so a status that fails
+# can't pass for a removed one.
 unpublish() {
   local h
   [[ -n $dns ]] || return 0
   if h=$(handler) && [[ -z $h ]]; then return 0; fi
-  serve --https=443 --set-path=/desktop off
+  serve --https="$port" off
 }
 
 # Prints the address with the password in the fragment, which browsers
@@ -67,7 +70,7 @@ url() {
   if [[ -z $dns ]]; then
     echo "Tailscale isn't connected; inside the sandbox only: $backend/$query"
   elif [[ $h == "$backend" ]]; then
-    echo "https://$dns/desktop/$query"
+    echo "https://$dns:$port/$query"
   else
     echo "Tailscale Serve didn't publish it (run this again to retry); inside the sandbox only: $backend/$query"
   fi
@@ -95,9 +98,9 @@ case ${1:-start} in
     ;;
   stop)
     systemctl --user stop "$unit"
-    # A path left behind would publish whatever takes the port next.
+    # A port left published would publish whatever takes 6080 next.
     if ! unpublish; then
-      echo "Tailscale Serve still has /desktop; run this again, or: tailscale serve --https=443 --set-path=/desktop off" >&2
+      echo "Tailscale Serve still publishes the desktop; run this again, or: tailscale serve --https=$port off" >&2
       exit 1
     fi
     ;;

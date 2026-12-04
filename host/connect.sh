@@ -93,6 +93,12 @@ as_agent 'bash /usr/local/share/t3-sandbox/link-skills.sh'
 # off if anything turned them on.
 as_agent 't3 up --no-lan --no-connect --yes'
 as_agent 'tailscale serve --bg --https=443 http://127.0.0.1:3773'
+# Older versions served the desktop beside T3, at /desktop on 443, which the
+# mesh lets other sandboxes reach. It has a port of its own now
+# (sandbox/desktop.sh), which the policy keeps to your devices.
+# shellcheck disable=SC2016 # a jq program
+as_agent 'if tailscale serve status --json | jq -e "any(.Web // {} | .[]; .Handlers // {} | has(\"/desktop\"))" >/dev/null; then
+  tailscale serve --https=443 --set-path=/desktop off; fi'
 
 # The policy's inbound rule, which the outbound smoke check can't see. Only
 # a host on the tailnet can tell: without one (Tailscale off on this host, or

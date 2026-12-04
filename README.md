@@ -379,8 +379,11 @@ The first start installs its packages, which takes a minute or two: a 130 MB dow
 While running it uses about 150 MB of memory; stopped, it uses none. The display is a fixed 1280x800, so the
 agents' screen coordinates don't change when you resize your window; your browser scales it to fit.
 
-The address is under `https://<name>.<tailnet>.ts.net/desktop/`, served beside T3 on the same HTTPS port, so it's on
-the tailnet only. It carries a VNC password in the part after `#`, which browsers don't send to the server. The
+The address is `https://<name>.<tailnet>.ts.net:8443/`, a Tailscale Serve port of its own, so it's on the tailnet
+only. The tailnet policy grants that port to your devices and never to other sandboxes, which may reach T3 on 443
+(see [Linking sandboxes to each other](#linking-sandboxes-to-each-other)). Older versions served the desktop at
+`/desktop` beside T3; `up` removes that and you add port 8443 to the policy's grant
+([host/tailnet-policy.md](host/tailnet-policy.md), step 2). It carries a VNC password in the part after `#`, which browsers don't send to the server. The
 password is new on every start, so an address you shared stops working once the desktop restarts. It guards against
 other people on your tailnet, since anyone in the desktop has the agent's root.
 
