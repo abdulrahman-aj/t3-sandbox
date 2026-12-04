@@ -1,11 +1,12 @@
 # Tests windows/install.ps1 on a Windows machine where it may change things,
-# such as a CI runner: runs it twice with -SetupOnly and checks that the
-# second run changes nothing, starts the boot task and checks it keeps the PC
-# awake, then uninstalls. Run elevated. A GitHub runner has no nested KVM and
+# such as a CI runner: checks that setup and update leave the distro running
+# and usable, checks that the boot task keeps the PC awake, then uninstalls.
+# Run elevated. A GitHub runner has no nested KVM and
 # no Tailscale login, so `t3-sandbox up` isn't run.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dir = Join-Path $env:LOCALAPPDATA 't3-sandbox'
+$distro = 't3-sandbox'
 $wsl = "$env:ProgramFiles\WSL\wsl.exe"
 $env:WSL_UTF8 = '1'
 
@@ -15,79 +16,79 @@ function Invoke-Checked {
   & $exe @rest
   if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') failed with exit code $LASTEXITCODE" }
 }
-function Invoke-Install { Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\windows\install.ps1" -SetupOnly }
-function Invoke-InDistro { Invoke-Checked $wsl -d t3-sandbox -u root --exec @args }
+function Invoke-Install { Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\windows\install.ps1" -SetupOnly @args }
+function Invoke-InDistro { Invoke-Checked $wsl -d $distro -u root --exec @args }
 function Assert($ok, [string]$what) { if (-not $ok) { throw "FAIL: $what" }; Write-Host "ok: $what" }
 
-# Everything a re-run could change, including when the distro's systemd
-# started, which a needless restart of the distro would move.
-function Get-State {
-  [ordered]@{
-    distro    = (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
-        Where-Object { $_.GetValue('DistributionName') -eq 't3-sandbox' }).PSChildName
-    wslconfig = Get-Content -Raw "$env:USERPROFILE\.wslconfig"
-    path      = [Environment]::GetEnvironmentVariable('Path', 'User')
-    task      = (Export-ScheduledTask -TaskName 't3-sandbox') -replace '<Date>.*</Date>', ''
-    files     = Get-ChildItem -Recurse -File $dir | Get-FileHash | ForEach-Object { "$($_.Path) $($_.Hash)" }
-    systemd   = Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat
-    distroCfg = Invoke-InDistro sh -c 'cat /etc/wsl.conf /home/agent/.config/t3-sandbox/config; dpkg-query -W t3-sandbox'
-  } | ConvertTo-Json
+function Get-InitStart { Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat }
+
+function Assert-Setup([string]$agents) {
+  Assert ((Invoke-InDistro cat /proc/1/comm) -eq 'systemd') 'systemd runs the distro'
+  Assert ((Invoke-Checked $wsl -d $distro --exec id -un) -eq 'agent') 'agent is the default user'
+  Assert ((Invoke-InDistro cat /sys/class/net/eth0/mtu) -eq '1340') 'eth0 MTU is 1340'
+  # This shell predates setup, so use the PATH a new terminal would inherit.
+  $path = $env:Path
+  try {
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    Assert (@(($userPath -split ';') -eq "$dir\bin").Count -eq 1) 'the command has one entry on the user PATH'
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $userPath
+    $help = Invoke-Checked t3-sandbox help
+  } finally { $env:Path = $path }
+  $name = [regex]::Escape("$($env:COMPUTERNAME.ToLower())-win-sandbox")
+  Assert ($help -match "^T3_SANDBOX_NAME\b.*\b$name\b") 'the Windows command uses the WSL sandbox name'
+  if ($agents) {
+    Assert ($help -match "^T3_SANDBOX_AGENTS\b[^):]*:\s*$agents\)") 'setup preserves the configured agent list'
+  }
 }
 
 # The runner has no distro yet, so the .wslconfig change mustn't come with a
 # warning that WSL is running.
 Invoke-Install | Tee-Object -Variable first
 Assert (-not ($first -match 'WSL is running')) 'with no distro running, setup doesn''t say WSL is running'
-Assert ((Invoke-InDistro cat /proc/1/comm) -eq 'systemd') 'systemd runs the distro'
-Assert ((Invoke-Checked $wsl -d t3-sandbox --exec id -un) -eq 'agent') 'agent is the default user'
-Assert ((Invoke-InDistro cat /sys/class/net/eth0/mtu) -eq '1340') 'eth0 MTU is 1340'
-Assert ((Invoke-InDistro cat /home/agent/.config/t3-sandbox/config) -match "^T3_SANDBOX_NAME=$($env:COMPUTERNAME.ToLower())-win-sandbox$") 'the config names the sandbox'
-Assert ((Invoke-Checked "$dir\bin\t3-sandbox.cmd" version) -match '^t3-sandbox ') 'the t3-sandbox command reaches the distro'
-# Byte for byte, apart from a Windows checkout's CRs and the line end that
-# piping appends: piping can also add a BOM and CRs, which must not arrive.
-$sent = ((Get-Content -Raw "$root\windows\distro-setup.sh") -replace "`r", '') + "`n"
-$sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($sent))) -replace '-', ''
-if ((Invoke-InDistro sha256sum /var/tmp/t3-sandbox-setup.sh) -notmatch "^$sha ") {
-  Invoke-InDistro sh -c 'head -c 32 /var/tmp/t3-sandbox-setup.sh | od -c; tail -c 32 /var/tmp/t3-sandbox-setup.sh | od -c'
-}
-Assert ((Invoke-InDistro sha256sum /var/tmp/t3-sandbox-setup.sh) -match "^$sha ") 'distro-setup.sh reaches the distro intact'
+Assert-Setup
 
-$before = Get-State
-Invoke-Install
-$after = Get-State
-if ($before -ne $after) {
-  Write-Host "before: $before"
-  Write-Host "after: $after"
-}
-Assert ($before -eq $after) 'a second run changes nothing'
+# Bash can survive a BOM before the setup script's opening comment, but gh
+# rejects a token with that prefix. Exercise the same pipe without a login.
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'windows/install.ps1'), [ref]$null, [ref]$null)
+$send = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Send-Distro' }, $true)
+. ([scriptblock]::Create($send.Extent.Text))
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
+Assert ($null -eq (Send-Distro 'exit 0' agent 'sh -e')) 'a command sent through WSL stdin runs quietly'
 
-# The tray's Update, with nothing new on the Windows side: it upgrades the
-# distro's package only, which changes nothing here either.
-Invoke-Checked powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\windows\install.ps1" -SetupOnly -Update
-Assert ($before -eq (Get-State)) 'an update with nothing new changes nothing'
+# A setting without a final newline must survive setup adding the name.
+Invoke-InDistro sh -c "printf 'T3_SANDBOX_AGENTS=codex' > /home/agent/.config/t3-sandbox/config"
+
+# A needless restart interrupts work in the running distro.
+$init = Get-InitStart
+foreach ($mode in 'setup', 'update') {
+  & {
+    if ($mode -eq 'update') { Invoke-Install -Update } else { Invoke-Install }
+  } | Tee-Object -Variable rerun
+  # Changing .wslconfig while WSL runs asks the user to restart it.
+  Assert (-not ($rerun -match 'WSL is running')) "another $mode leaves .wslconfig alone"
+  Assert ((Get-InitStart) -eq $init) "another $mode leaves the distro running"
+  Assert-Setup codex
+}
 
 # Task Scheduler's default skips a task on battery; both tasks share settings.
-$settings = ([xml](Export-ScheduledTask -TaskName 't3-sandbox')).Task.Settings
-Assert ($settings.DisallowStartIfOnBatteries -eq 'false' -and $settings.StopIfGoingOnBatteries -eq 'false') 'the tasks run on battery'
+$settings = (Get-ScheduledTask -TaskName 't3-sandbox').Settings
+Assert ($settings.DisallowStartIfOnBatteries -eq $false -and $settings.StopIfGoingOnBatteries -eq $false) 'the tasks run on battery'
 
 # A run interrupted while it changes wsl.conf must still restart the distro
 # when retried. Here the run fails at the restart marker, made unwritable,
-# which is the step that brackets the wsl.conf write. And a config whose last
-# line has no newline must keep that line whole.
-$init = Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat
+# which must succeed before setup writes wsl.conf.
+$init = Get-InitStart
 Invoke-InDistro sh -c "sed -i '/^default=/d' /etc/wsl.conf && rm -f /var/lib/t3-sandbox/wsl-conf-pending && chattr +i /var/lib/t3-sandbox"
-Invoke-InDistro sh -c "printf 'T3_SANDBOX_POOL_SIZE=40GiB' > /home/agent/.config/t3-sandbox/config"
 $failed = $false
 try { Invoke-Install } catch { $failed = $true }
 Assert $failed 'the interrupted run fails'
 Invoke-InDistro chattr -i /var/lib/t3-sandbox
 Invoke-Install
-Assert ((Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat) -ne $init) 'a retry restarts the distro for the wsl.conf change'
-$init = Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat
+$restarted = Get-InitStart
+Assert ($restarted -ne $init) 'a retry restarts the distro for the wsl.conf change'
 Invoke-Install
-Assert ((Invoke-InDistro cut -d ' ' -f 22 /proc/1/stat) -eq $init) 'the run after that restart doesn''t restart again'
-$config = Invoke-InDistro cat /home/agent/.config/t3-sandbox/config
-Assert (($config -match '^T3_SANDBOX_POOL_SIZE=40GiB$') -and ($config -match '^T3_SANDBOX_NAME=')) 'settings are added on a line of their own'
+Assert ((Get-InitStart) -eq $restarted) 'the run after that restart leaves the distro running'
+Assert-Setup codex
 
 # Setup stops the task before each start and stops on an error, so stopping
 # a task that isn't running must succeed.

@@ -50,7 +50,7 @@ jobs:
       - name: KVM prompt probe
         if: ${{ !cancelled() }}
         run: .\test\windows-kvm-prompt.ps1
-      - name: Install twice, start the boot task, uninstall
+      - name: Install, rerun setup and update, recover interrupted setup, and uninstall
         # Also after an earlier failure, so one push reports them all.
         if: ${{ !cancelled() }}
         run: .\test\windows-installer.ps1
