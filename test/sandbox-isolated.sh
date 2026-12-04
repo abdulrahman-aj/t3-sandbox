@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The isolation smoke check (sandbox/isolated.sh) against a fake tailscale:
 # it fails when an online device answers, it can't pass when it can't read
-# Tailscale's status or a probe fails locally, and the mesh lets only other
-# sandboxes' 443 through. Run by `make check`, and by test/sandbox.sh as the
+# Tailscale's status or a required probe fails locally, and another sandbox's
+# port 443 can answer without failing isolation. Run by `make check`, and by test/sandbox.sh as the
 # agent user inside the test sandbox, which has no tailnet.
 # Usage: sandbox-isolated.sh [ISOLATED_SH]
 set -uo pipefail
@@ -33,8 +33,7 @@ drops() {
 failed=0
 expect() {
   local want=$1 what=$2 got
-  shift 2
-  PATH=$bin:$PATH bash "$script" "$@" >/dev/null 2>&1
+  out=$(PATH=$bin:$PATH bash "$script" 2>&1)
   got=$?
   [[ $got == "$want" ]] || { echo "isolated.sh exited $got, not $want, for: $what" >&2; failed=1; }
 }
@@ -51,14 +50,13 @@ expect 0 "an offline device"
 sandbox=$(peer 127.0.0.1 true '["tag:t3-sandbox"]')
 drops 22
 fake "$sandbox"
-expect 0 "another sandbox's 443, with the mesh" 1
-expect 1 "another sandbox's 443, without the mesh"
-expect 1 "another sandbox's 443, with the mesh set to something other than 1" yes
+expect 0 "another sandbox's 443"
+[[ $out == info* ]] || { echo "reachable mesh was not reported as info" >&2; failed=1; }
 fake "$(peer 127.0.0.1 true)"
-expect 1 "a device of yours on 443, with the mesh" 1
+expect 1 "a device of yours on 443"
 drops 0
 fake "$sandbox"
-expect 1 "another sandbox's SSH, with the mesh" 1
+expect 1 "another sandbox's SSH"
 
 # A probe that fails locally (timeout's own error) can't tell.
 fake "$(peer 127.0.0.1 true)"

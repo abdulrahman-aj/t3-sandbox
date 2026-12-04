@@ -18,7 +18,7 @@ packages=(tigervnc-standalone-server tigervnc-tools novnc websockify dbus-x11 xf
 
 # The tailnet address is https://$dns:8443/, a Serve port of its own rather
 # than a path beside T3 on 443, so the tailnet policy can keep it to your
-# devices while other sandboxes reach T3 (T3_SANDBOX_MESH). Empty when
+# devices when tailnet policy lets other sandboxes reach T3. Empty when
 # Tailscale isn't connected (as in the tests), which leaves the desktop local
 # only.
 # Timeouts throughout, so a stuck tailscaled can't hang the desktop's start

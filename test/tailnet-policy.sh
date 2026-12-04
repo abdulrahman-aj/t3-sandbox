@@ -14,8 +14,8 @@ failed=0
 fail() { echo "FAIL $*" >&2; failed=1; }
 python3 "$repo/test/tailnet-policy.py" "$doc" || fail "the policy's snippets fail its tests"
 # The lines that get the login.
-json() { grep -E '^[[:space:]]*\{"(src|action)"' "$@"; }
-prose() { grep -vE '^[[:space:]]*\{"(src|action)"' "$@"; }
+json() { grep -E '^[[:space:]]*(\{"(src|action)"|"tagOwners":)' "$@"; }
+prose() { grep -vE '^[[:space:]]*(\{"(src|action)"|"tagOwners":)' "$@"; }
 check() {
   local login=$1 want=$2 out
   out=$(bash "$repo/host/tailnet-policy.sh" "$login") || { fail "exited non-zero for: $login"; return; }

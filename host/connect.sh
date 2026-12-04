@@ -3,12 +3,9 @@
 # Idempotent: re-running refreshes the token and agent-config links.
 set -euo pipefail
 
-usage='usage: connect.sh NAME [AGENT_CONFIG [SSH [MESH]]]'
+usage='usage: connect.sh NAME [AGENT_CONFIG]'
 name=${1:?$usage}
 agent_config=${2:-}
-# T3_SANDBOX_SSH and T3_SANDBOX_MESH: 1 turns each on.
-ssh=${3:-}
-mesh=${4:-}
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 
 # Checked before any login, so a missing identity fails here instead of giving the
@@ -35,10 +32,7 @@ tagged() { ts_jq -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&
 # still shows.
 login=$(ts_jq -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
 show_policy() { bash "$(dirname "$0")/tailnet-policy.sh" "$login" >&2; }
-up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tag")
-# Tailscale SSH in, as agent, for your devices that the policy's ssh block
-# lets in. Inbound only: the policy denies the sandbox SSH to anything.
-[[ $ssh != 1 ]] || up+=(--ssh)
+up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tag" --ssh)
 if ! tagged && ts_jq -e '.BackendState == "Running"' >/dev/null 2>&1; then
   up+=(--force-reauth)
 fi
@@ -61,7 +55,7 @@ fi
 # Tagged isn't enough without the policy's other parts; a smoke check, since
 # the policy's test is what enforces it.
 status=0
-as_agent "bash /usr/local/share/t3-sandbox/isolated.sh $(printf %q "$mesh")" >&2 || status=$?
+as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' >&2 || status=$?
 case $status in
   0) ;;
   1) echo "$name can still reach your other devices." >&2
@@ -105,7 +99,7 @@ for _ in 1 2 3 4 5; do
   sleep 2
 done
 if ((status == 1)) && tailscale status >/dev/null 2>&1; then
-  echo "$url doesn't answer this host over the tailnet." >&2
+  bash "$(dirname "$0")/tailnet-inbound.sh" "$url" >&2
   show_policy
   exit 1
 fi

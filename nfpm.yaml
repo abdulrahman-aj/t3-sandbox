@@ -13,13 +13,13 @@ license: MIT
 overrides:
   # incus-base skips the QEMU and GUI libraries that incus pulls in for VMs.
   deb:
-    depends: [incus-base, btrfs-progs, curl, gh, git, sudo]
+    depends: [incus-base, btrfs-progs, curl, gh, git, jq, openssh-client, sudo]
     suggests: [python3-gi]
   rpm:
-    depends: [incus, btrfs-progs, curl, gh, git, sudo]
+    depends: [incus, btrfs-progs, curl, gh, git, jq, openssh-clients, sudo]
     suggests: [python3-gobject-base]
   archlinux:
-    depends: [incus, btrfs-progs, curl, github-cli, git, sudo]
+    depends: [incus, btrfs-progs, curl, github-cli, git, jq, openssh, sudo]
     suggests: [python-gobject]
 contents:
   - src: bin/t3-sandbox
@@ -47,6 +47,10 @@ contents:
     dst: /usr/share/licenses/t3-sandbox/LICENSE
   - src: package/t3-sandbox-stay-awake.service
     dst: /usr/lib/systemd/system/t3-sandbox-stay-awake.service
+  - src: package/t3-sandbox-link.service
+    dst: /usr/lib/systemd/user/t3-sandbox-link.service
+  - src: package/t3-sandbox-link.timer
+    dst: /usr/lib/systemd/user/t3-sandbox-link.timer
   - src: package/t3-sandbox-tray.desktop
     dst: /etc/xdg/autostart/t3-sandbox-tray.desktop
     type: config

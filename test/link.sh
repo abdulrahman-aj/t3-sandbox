@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Run the link timer's job with a fake tailnet and a separate T3 for each node.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+TEST_REAL_TIMEOUT=$(command -v timeout)
+export TEST_REAL_TIMEOUT
+TEST_LINK=$(mktemp -d)
+export TEST_LINK
+trap 'rm -rf -- "$TEST_LINK"' EXIT
+export HOME=$TEST_LINK/leaf XDG_STATE_HOME=$TEST_LINK/state
+export PATH=$TEST_LINK/bin:$PATH
+mkdir -p "$HOME/.t3/userdata" "$TEST_LINK/sandbox/.local/bin" "$TEST_LINK/bin"
+for tool in tailscale ssh t3 curl timeout; do
+  ln -s "$repo/test/link-fake.py" "$TEST_LINK/bin/$tool"
+done
+ln -s "$TEST_LINK/bin/t3" "$TEST_LINK/sandbox/.local/bin/t3"
+jq -n --argjson pid "$$" '{pid: $pid, origin: "http://127.0.0.1:3773"}' >"$HOME/.t3/userdata/server-runtime.json"
+
+fail() { echo "FAIL $*" >&2; exit 1; }
+run() { bash "$repo/host/link.sh"; }
+state=$TEST_LINK/tailnet.json
+settings=$HOME/.t3/userdata/settings.json
+update() {
+  jq "$@" "$state" >"$state.next"
+  mv "$state.next" "$state"
+}
+expect() {
+  jq -e "$1" "$state" >/dev/null || fail "$2"
+}
+
+cat >"$state" <<'JSON'
+{
+  "status": {
+    "Self": {"ID": "self", "DNSName": "leaf.example.ts.net."},
+    "Peer": {
+      "a": {"DNSName":"fresh.example.ts.net.", "Online":true, "Tags":["tag:t3-sandbox"]},
+      "b": {"DNSName":"linked.example.ts.net.", "Online":true, "Tags":["tag:t3-sandbox"]},
+      "c": {"DNSName":"rebuilt.example.ts.net.", "Online":true, "Tags":["tag:t3-sandbox"]},
+      "d": {"DNSName":"offline.example.ts.net.", "Online":false, "Tags":["tag:t3-sandbox"]},
+      "e": {"DNSName":"other.example.ts.net.", "Online":true, "Tags":["tag:other"]},
+      "f": {"DNSName":"bad.example.ts.net\nfake.example.ts.net.", "Online":true, "Tags":["tag:t3-sandbox"]},
+      "g": {"DNSName":"wrong.example.ts.net/path", "Online":true, "Tags":["tag:t3-sandbox"]},
+      "h": {"ID":"self", "DNSName":"leaf.example.ts.net.", "Online":true, "Tags":["tag:t3-sandbox"]},
+      "i": {"DNSName":"bad-code.example.ts.net.", "Online":true, "Tags":["tag:t3-sandbox"]},
+      "j": {"DNSName":"failed.example.ts.net.", "Online":true, "Tags":["tag:t3-sandbox"]}
+    }
+  },
+  "credentials": {"bad-code.example.ts.net": "fake_pairing_code\n"},
+  "failed_links": ["https://failed.example.ts.net/"],
+  "links": {
+    "leaf": [
+      {"environmentId":"linked","urls":["https://linked.example.ts.net"],"status":"reachable"},
+      {"environmentId":"fresh.example.ts.net","urls":["https://fresh.example.ts.net/"],"status":"expired"},
+      {"environmentId":"old","urls":["https://rebuilt.example.ts.net"],"status":"unreachable"},
+      {"environmentId":"offline","urls":["https://offline.example.ts.net/"],"status":"expired"},
+      {"environmentId":"failed","urls":["https://failed.example.ts.net/"],"status":"unreachable"}
+    ]
+  }
+}
+JSON
+
+echo '{"linkedEnvironmentsEnabled":false}' >"$settings"
+run >/dev/null
+expect 'has("minted") | not' "minted with Linked environments off"
+echo '{"linkedEnvironmentsEnabled":true}' >"$settings"
+update '.mismatch = true'
+run >/dev/null
+expect 'has("minted") | not' "minted with a CLI/server version mismatch"
+update '.mismatch = false'
+run
+
+expect '(.minted | sort) == ["bad-code.example.ts.net","failed.example.ts.net","fresh.example.ts.net","rebuilt.example.ts.net"]' \
+  "minted for a peer that was already linked or not eligible"
+expect '.links.leaf | any(.environmentId == "fresh.example.ts.net" and .status == "reachable")' \
+  "expired row was not renewed"
+expect '.links.leaf | any(.environmentId == "rebuilt.example.ts.net" and .status == "reachable") and
+        all(.environmentId != "old") and any(.environmentId == "offline") and any(.environmentId == "failed")' \
+  "replacement was not linked, or cleanup removed the wrong rows"
+expect '.links.leaf | all(.environmentId != "bad-code.example.ts.net")' "accepted a credential containing a newline"
+
+# Let A reach B, but also make it ask for itself and a name outside discovery.
+# The leaf's T3 already has both peers, so only a mesh operation can mint now.
+update '
+  .status.Peer |= {a,b} |
+  .minted = [] |
+  .mesh = {"fresh.example.ts.net":["linked.example.ts.net"]} |
+  .forged = {"fresh.example.ts.net":["fresh.example.ts.net","other.example.ts.net"]}
+'
+run
+expect '.minted == ["linked.example.ts.net"] and
+        (.links["fresh.example.ts.net"] | any(.environmentId == "linked.example.ts.net"))' \
+  "mesh missed a reachable peer or minted for a name that the leaf did not send"
+update '.minted = []'
+run
+expect '.minted == []' "mesh minted a new code for an existing reachable link"
+
+# Refuse before minting even if the candidate can reach port 443.
+for serve in \
+  '{"Web":{"linked.example.ts.net:443":{"Handlers":{"/":{},"/desktop":{}}}}}' \
+  '{"AllowFunnel":{"linked.example.ts.net:8443":true}}' \
+  '{"Foreground":{"session":{"AllowFunnel":{"linked.example.ts.net:443":true}}}}'; do
+  # shellcheck disable=SC2016 # A jq variable.
+  update --argjson serve "$serve" '
+    .serve = {"linked.example.ts.net":$serve} | .links["fresh.example.ts.net"] = []
+  '
+  run
+  expect '.minted == [] and .links["fresh.example.ts.net"] == []' "minted while Serve or Funnel exposed an unsafe path"
+done
+
+# Refusal notices should be emitted only when a peer enters that state.
+update '.refused = ["fresh.example.ts.net"]'
+[[ -n $(run 2>&1) ]] || fail "an SSH refusal was silent"
+[[ -z $(run 2>&1) ]] || fail "an unchanged SSH refusal was logged again"

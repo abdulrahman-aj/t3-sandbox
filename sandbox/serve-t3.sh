@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish T3 to the tailnet on 443 with Tailscale Serve, and remove the
 # desktop that older versions served beside it at /desktop. The mesh
-# (T3_SANDBOX_MESH) lets other sandboxes reach 443, and the desktop has a
+# policy can let other sandboxes reach 443, and the desktop has a
 # port of its own now (sandbox/desktop.sh), which the tailnet policy keeps to
 # your devices. Fails when it can't tell that the old handler is gone, so
 # `up` can't finish with it still published. Runs as the agent user, from

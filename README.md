@@ -4,7 +4,7 @@ An isolated Ubuntu machine on your Linux host where a T3 Code server and its age
 stop to ask. It's an unprivileged [Incus](https://linuxcontainers.org/incus/) system container: root inside maps to
 an unused ID range on the host, so your files on the host stay out of reach. Its network reaches the internet but
 not the host or your LAN. It shows up on your tailnet as its own device, where tailnet policy decides what it can
-reach, and you link it in T3 like any other environment.
+reach. A Linux machine running T3 can link it automatically.
 
 ## Install
 
@@ -67,8 +67,9 @@ again repairs and updates the Windows side; `t3-sandbox uninstall-windows` remov
 untested, are in [docs/windows.md](docs/windows.md).
 
 **From a checkout:** `make install` puts `t3-sandbox` in `~/.local/bin`. It needs Incus's dependencies, which
-`t3-sandbox up` installs, plus `gh`, `git` and `curl`. It doesn't install the system service that keeps the host
-[awake](#staying-awake).
+`t3-sandbox up` installs, plus `gh`, `git`, `curl`, `jq` and the OpenSSH client. `make install` starts the
+link timer when the installing user has a running systemd user manager. It doesn't install the system service
+that keeps the host [awake](#staying-awake).
 
 Each install includes tab completion for bash, fish and zsh. Bash needs the `bash-completion` package, which
 Arch leaves optional. After `make install`, zsh needs `fpath+=(~/.local/share/zsh/site-functions)` before
@@ -77,8 +78,9 @@ Arch leaves optional. After `make install`, zsh needs `fpath+=(~/.local/share/zs
 ## Set up
 
 Needs KVM (hardware virtualization turned on, so `/dev/kvm` exists), Tailscale, `gh` logged in and a Git identity
-on the host. The tailnet needs MagicDNS and HTTPS certificates
-turned on (admin console → DNS), because T3 links only over HTTPS.
+on the host. When the host runs Tailscale, sign it in as a login allowed to reach the sandbox by the tailnet
+policy, usually YOUR_LOGIN in the policy guide. The tailnet needs MagicDNS and HTTPS certificates turned on
+(admin console → DNS), because T3 links over HTTPS.
 
 Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for what needs you:
 
@@ -90,8 +92,8 @@ Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for 
    `up` again. `up` checks that address from this host, so on a host that isn't on the tailnet it only says it
    couldn't check. A sandbox that joined before the tag asks for this login once more.
 
-It ends by printing a pairing link. Add it in T3 on your laptop, under Settings → Environments, to link the sandbox.
-Then sign the agents in from T3, as the lines above the link remind you:
+It ends by printing a pairing link. Add it under Settings → Environments in your T3 app to connect directly
+for its settings pages. Then sign the agents in from T3, as the lines above the link remind you:
 
 - Antigravity: open the sandbox's Settings → Providers in T3 and click Sign in.
 - Claude, Codex and OpenCode Go: open a thread on the sandbox in T3 and press Ctrl+J for a terminal, which runs in
@@ -99,41 +101,34 @@ Then sign the agents in from T3, as the lines above the link remind you:
   `opencode auth login 'OpenCode Go'`. T3's settings offer Codex only through "Continue with ChatGPT", which swaps
   the sandbox's Codex for one T3 downloads and manages.
 
-To let your laptop's agents start threads and subagents in the sandbox, link it as an environment too. Turn on Settings → Labs → Linked environments in the laptop's T3 (`up` turns it on in the sandbox), run
-`t3-sandbox pair` for a fresh link, and on the laptop run:
+### Automatic linking for agents
 
-```sh
-t3 environment link https://<sandbox>.<tailnet>.ts.net --pairing-code <code> --access full-access
-```
+Install t3-sandbox on each Linux machine whose T3 agents should be able to start threads in the sandboxes.
+Turn on Settings → Labs → Linked environments once on each machine. `up` turns it on inside the sandbox.
+Keep T3's data directory at the default `~/.t3` on these machines. A custom `--base-dir` or `T3CODE_HOME`
+puts that server outside the timer's scope.
 
-The address and code are the link's two halves: the code is what follows `#token=`. Linking lets the laptop in; the
-sandbox still can't reach the laptop.
+The packaged `t3-sandbox-link.timer` starts the next time you log in. Every five minutes it checks for online
+sandboxes on the tailnet and uses Tailscale SSH to pair any missing links with full access. A sandbox you unlink
+by hand is linked again on the next run if it's still online and tagged. Take it off the tailnet or destroy it
+to stop linking it. Windows runs the sandbox in WSL, and the link timer is for Linux machines running their own
+T3 server.
 
 ### Linking sandboxes to each other
 
-With sandboxes on several hosts, an agent in one can start threads in another, for example to move a VM-heavy job
-to the bigger machine. Each host needs `T3_SANDBOX_MESH=1` in its settings, and your tailnet policy needs the mesh
-block from [host/tailnet-policy.md](host/tailnet-policy.md), which lets sandboxes reach each other on 443, T3's
-port, and on nothing else. They still can't reach your own devices. Set the setting first and run `t3-sandbox up`
-on every host, which takes the desktop off 443, where older versions served it; only then add the mesh block.
+When the tailnet policy allows sandboxes to reach each other's T3 on 443, the same timer links them to each other.
+An agent in one sandbox can then start threads in another. Run `t3-sandbox up` with 0.4.0 or later on every host
+first, so the desktop is off 443, then add the mesh block from [the policy guide](host/tailnet-policy.md#optional-mesh-policy).
 
-Then link them in T3: run `t3-sandbox pair` on one sandbox's host, add the link as an environment in the other
-sandbox's T3, and tick "Also link … back" so each can send work to the other. Link with full access. T3 doesn't let
-work it forwarded through a link go further than that link's access allows, so a lower-access link stops a delegated
-thread from delegating again. Pairing stays manual: nothing hands out pairing codes, so a code you pasted is still
-the only way into a sandbox's T3.
-
-Those links are for delegation. To compare and change settings across sandboxes, also pair your T3 app with each
-sandbox directly: in Settings → Environments, add a link from `t3-sandbox pair` on that sandbox's host. T3's
-settings pages show only environments the app connects to directly, so they leave out a sandbox reached only
-through another server's link. With the "All environments" scope, an edit reaches every directly paired sandbox,
-and a setting that differs between them shows as Mixed. To find those, ask an agent on your own machine, not a
-sandbox, as `pair` suggests:
+For T3's settings pages, pair your app directly with each sandbox once. Add the link from `t3-sandbox up` or
+`t3-sandbox pair` under Settings → Environments. With the "All environments" scope, an edit reaches every
+directly paired sandbox, and a setting that differs between them shows as Mixed. To find those, ask an agent
+on your own machine, as `pair` suggests:
 
 > Compare my T3 settings with the linked environment NAME, and list the settings that differ, with the Settings
 > page for each.
 
-with NAME the sandbox's name. Then pick values for those rows with "All environments" selected.
+Use the sandbox's name in place of NAME. Then pick values for those rows with "All environments" selected.
 
 Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
 would sign one machine out. The OpenCode Go key is a fixed API key, so `up` copies this host's into the sandbox if
@@ -166,8 +161,6 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_CPU_PRIORITY` | `low` | `low` lets the host's own programs take the CPU first; `normal` shares it evenly |
 | `T3_SANDBOX_STAY_AWAKE` | `1` | `0` lets the host sleep when idle while the sandbox runs (see [Staying awake](#staying-awake)) |
 | `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out and turns their T3 providers off, and turns on the providers of the ones you list, OpenCode's and Antigravity's included, which T3 leaves off |
-| `T3_SANDBOX_SSH` | unset | `1` lets your own devices, not other members of your tailnet, Tailscale-SSH into the sandbox as `agent`, once you add the SSH block from [host/tailnet-policy.md](host/tailnet-policy.md). Inbound only |
-| `T3_SANDBOX_MESH` | unset | `1` tells `up` and `doctor` that sandboxes may reach each other's T3 (see [Linking sandboxes to each other](#linking-sandboxes-to-each-other)) |
 
 `T3_SANDBOX_VMS` is gone: every sandbox gets KVM now (see [VMs in the sandbox](#vms-in-the-sandbox)). A config that
 still sets it gets a notice to delete the line.
@@ -256,6 +249,10 @@ moves it onto the taskbar the first time it shows. If you hide it again, it stay
 
 Without a tray, `t3-sandbox doctor` prints the same updates as `info` lines, and the package says to run
 `t3-sandbox up` after each upgrade.
+
+When upgrading to automatic linking, apply the [base tailnet policy](host/tailnet-policy.md) again and rerun
+`t3-sandbox up` on each sandbox host. Replace the old `autogroup:member` rule for port 443 in `grants` or `acls`
+and keep any existing mesh grant and its tests. Remove `T3_SANDBOX_SSH` and `T3_SANDBOX_MESH` from host settings.
 
 ### Staying awake
 

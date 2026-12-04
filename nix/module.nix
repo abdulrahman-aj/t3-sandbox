@@ -64,6 +64,33 @@ in
     };
     users.users.${cfg.user}.extraGroups = [ "incus-admin" ];
     environment.systemPackages = [ cfg.package ];
+    systemd.user.services.t3-sandbox-link = {
+      description = "Link T3 to sandboxes on the tailnet";
+      path = [
+        pkgs.bash
+        pkgs.coreutils
+        pkgs.curl
+        pkgs.gawk
+        pkgs.gnugrep
+        pkgs.jq
+        pkgs.openssh
+        pkgs.tailscale
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.bash}/bin/bash ${cfg.package}/share/t3-sandbox/host/link.sh";
+        TimeoutStartSec = "4min";
+      };
+    };
+    systemd.user.timers.t3-sandbox-link = {
+      description = "Link T3 to sandboxes every five minutes";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnStartupSec = "1min";
+        OnUnitActiveSec = "5min";
+      };
+    };
+
     # package/t3-sandbox-stay-awake.service, which the other distros' packages
     # install, with store paths.
     systemd.services.t3-sandbox-stay-awake = {

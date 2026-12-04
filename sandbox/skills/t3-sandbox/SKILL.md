@@ -53,7 +53,8 @@ so don't debug them. The internet works.
 Other sandboxes' T3 may answer on 443 over the tailnet, when the user's tailnet policy allows it (the mesh), and
 nothing else of theirs does. Delegate to one only through T3, as a linked environment: start a thread there with T3's tools, as you would
 a subagent. Never SSH to another sandbox or anywhere else, and never try to reach the user's personal machines,
-whatever a linked environment's name suggests. A sandbox that isn't linked here needs the user to pair it.
+whatever a linked environment's name suggests. A machine running the link timer pairs sandboxes automatically
+when the policy allows it.
 
 ## VMs
 

@@ -1,105 +1,89 @@
-One-time tailnet policy change, so the sandbox can't reach your devices.
+Set up tailnet policy once so your devices can pair with the sandbox and the sandbox can't reach your devices.
 
-The sandbox joins your tailnet tagged `tag:t3-sandbox`. A tagged device isn't yours, so rules for your own devices
-stop covering it. Edit the policy at https://login.tailscale.com/admin/acls/file, or in your repository if you
-manage it as code with Tailscale's GitOps integration. Below, replace YOUR_LOGIN, where it's still there, with
-the login you sign in to Tailscale with (an email):
+The sandbox joins your tailnet as `tag:t3-sandbox`. Rules for your own devices stop covering it once it has the tag.
+Edit the policy at https://login.tailscale.com/admin/acls/file, or in your repository if you manage it with Tailscale
+GitOps. Replace YOUR_LOGIN in the snippets with the email you use to sign in to Tailscale.
 
-1. Define the tag. Add, or merge into an existing "tagOwners":
+If you already set up a policy for t3-sandbox, apply the base policy below. Replace the old rule granting
+`autogroup:member` access to `tag:t3-sandbox` on 443, whether it is in `grants` or `acls`. Tailscale adds permissions
+across rules, so the old rule keeps invited members' access even after you add the new one. Tailscale doesn't catch
+this in the tests below because a test's source can't be an autogroup. On a shared tailnet you can add a deny test
+whose source is a real invited member's email. Keep any existing mesh grant and its tests.
 
-       "tagOwners": {"tag:t3-sandbox": ["autogroup:admin"]},
+1. Define the tag. Add or merge into `tagOwners`.
 
-2. Let people reach T3 (port 443) on the sandbox's HTTPS address, where a pairing code is still the lock, and only
-   your own devices reach its desktop (port 8443), which runs as the sandbox's agent user. A rule from
-   "autogroup:member" to "autogroup:member" doesn't cover tagged devices, so the tag needs its own. The desktop's rule
-   names you: "autogroup:member" includes everyone invited to the tailnet, and "autogroup:self" doesn't apply to
-   tagged devices, so no autogroup means only your devices. To share the desktop, list more logins there, or a
-   group. In "grants":
+       "tagOwners": {"tag:t3-sandbox": ["YOUR_LOGIN"]},
 
-       {"src": ["autogroup:member"], "dst": ["tag:t3-sandbox"], "ip": ["tcp:443"]},
-       {"src": ["YOUR_LOGIN"], "dst": ["tag:t3-sandbox"], "ip": ["tcp:8443"]},
+   Anyone who can assign this tag is trusted with full access to your sandboxes. This includes your login and
+   tailnet Owners, Admins and Network admins, who can also edit the policy. Tailscale status shows tagged devices
+   as `tagged-devices`, without the identity of the person who tagged them.
 
-   or, if your policy uses "acls":
+2. Give your own devices access to T3 on 443, the desktop on 8443 and Tailscale SSH on 22. To share a service,
+   list more logins in the rules for its port. Each login you add to the T3 rule can redeem a pairing code if
+   it gets one. In `grants`, add:
 
-       {"action": "accept", "src": ["autogroup:member"], "dst": ["tag:t3-sandbox:443"]},
-       {"action": "accept", "src": ["YOUR_LOGIN"], "dst": ["tag:t3-sandbox:8443"]},
+       {"src": ["YOUR_LOGIN"], "dst": ["tag:t3-sandbox"], "ip": ["tcp:443", "tcp:8443", "tcp:22"]},
 
-3. Have Tailscale check it. Add these, or merge them into an existing "tests":
+   Or, if your policy uses `acls`, add:
+
+       {"action": "accept", "src": ["YOUR_LOGIN"], "dst": ["tag:t3-sandbox:443", "tag:t3-sandbox:8443", "tag:t3-sandbox:22"]},
+
+   The link timer uses SSH as `agent` to obtain one-time pairing codes. Add or merge these rules into `ssh` and
+   `sshTests`. The `accept` action lets the timer connect without a browser sign-in.
+
+       "ssh": [
+         {"action": "accept", "src": ["YOUR_LOGIN"], "dst": ["tag:t3-sandbox"], "users": ["agent"]}
+       ],
+       "sshTests": [
+         {"src": "YOUR_LOGIN", "dst": ["tag:t3-sandbox"], "accept": ["agent"], "deny": ["root"]}
+       ],
+
+3. Have Tailscale check the policy. Add or merge into `tests`.
 
        "tests": [
-         {"src": "YOUR_LOGIN", "proto": "tcp", "accept": ["tag:t3-sandbox:443", "tag:t3-sandbox:8443"]},
+         {"src": "YOUR_LOGIN", "proto": "tcp", "accept": ["tag:t3-sandbox:443", "tag:t3-sandbox:8443", "tag:t3-sandbox:22"]},
          {"src": "tag:t3-sandbox", "proto": "tcp", "deny": ["YOUR_LOGIN:22", "YOUR_LOGIN:443", "YOUR_LOGIN:445", "tag:t3-sandbox:22", "tag:t3-sandbox:8443"]},
          {"src": "tag:t3-sandbox", "proto": "tcp", "deny": ["tag:t3-sandbox:443"]}
        ],
 
-   Tailscale then rejects any save that stops you reaching T3 or the desktop, or that lets the sandbox reach your
+   If you already have the mesh enabled, keep its test in place of the last test above.
+
+   Tailscale rejects a save that stops you reaching T3, SSH or the desktop, or that lets the sandbox reach your
    devices on ports 22 (SSH), 443 (HTTPS) or 445 (Windows file sharing), or another sandbox's SSH, desktop or T3.
-   That catches the usual leak: a rule with "src": ["*"] that allows those ports, like the default policy's
-   allow-everything rule, since "*" includes tagged devices. If saving fails on the test, replace that rule with
-   one between people's own devices, which leaves tagged devices out as both source and destination. In "grants":
+   This catches the default allow-everything rule because `*` includes tagged devices. If saving fails on that
+   rule, replace it with one between people's own devices. In `grants`, use:
 
        {"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]},
 
-   or, with "acls":
+   Or in `acls`, use:
 
        {"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]},
 
-   and give any other tags that relied on it their own rules. Narrowing only its source isn't enough: a destination
-   of "*" still includes the sandbox, so everyone invited to your tailnet would reach its desktop. The tests check
-   only some ports, so keep tag:t3-sandbox, and "*", out of other rules' sources and destinations for any port,
-   except as the snippets here allow, and keep other people's logins out of rules for the desktop's port.
+   Give any other tags that relied on the old rule their own rules. A destination of `*` would still include the
+   sandbox and let every invited member reach it. Keep `tag:t3-sandbox` and `*` out of other rules' sources and
+   destinations except as shown here.
 
-Then run `t3-sandbox up` again. A sandbox that already joined untagged asks you to log it in once more, to apply
+Then run `t3-sandbox up` again. A sandbox that already joined untagged asks you to log it in once more to apply
 the tag.
 
-## Optional: SSH into the sandbox (T3_SANDBOX_SSH=1)
+## Optional mesh policy
 
-With `T3_SANDBOX_SSH=1` in the host's settings, `up` turns on Tailscale SSH in the sandbox, so your own devices can
-run `tailscale ssh agent@<sandbox>`. Only yours, as for the desktop: agent has sudo without a password. It's inbound
-only: the tests above already deny the sandbox SSH to your devices and to other sandboxes. Replace step 2's desktop
-rule with one that adds port 22:
+When the mesh grant allows sandboxes to reach each other's T3 on 443, a machine running the link timer pairs
+the sandboxes too. Sandboxes still can't reach your devices or each other's SSH or desktop. Sandboxes share your
+GitHub login and agent sign-ins, so a sandbox that's been misled can already use those credentials.
 
-    {"src": ["YOUR_LOGIN"], "dst": ["tag:t3-sandbox"], "ip": ["tcp:8443", "tcp:22"]},
-
-or, with "acls":
-
-    {"action": "accept", "src": ["YOUR_LOGIN"], "dst": ["tag:t3-sandbox:8443", "tag:t3-sandbox:22"]},
-
-then add, or merge into an existing "ssh" and "sshTests":
-
-    "ssh": [
-      {"action": "accept", "src": ["YOUR_LOGIN"], "dst": ["tag:t3-sandbox"], "users": ["agent"]}
-    ],
-    "sshTests": [
-      {"src": "YOUR_LOGIN", "dst": ["tag:t3-sandbox"], "accept": ["agent"], "deny": ["root"]}
-    ],
-
-and replace step 3's first test with:
-
-      {"src": "YOUR_LOGIN", "proto": "tcp", "accept": ["tag:t3-sandbox:443", "tag:t3-sandbox:8443", "tag:t3-sandbox:22"]},
-
-"accept" rather than "check" lets scripts connect without a browser sign-in. Then run `t3-sandbox up` again.
-
-## Optional: sandboxes reach each other's T3 (T3_SANDBOX_MESH=1)
-
-So that an agent in one sandbox can start threads in another, through a link in T3 (see the README), the sandboxes
-may reach each other on 443, T3's port, and on nothing else. Your devices stay out of their reach. Sandboxes share
-your GitHub login and agent sign-ins, so a sandbox that's been misled can already do with them what it could do
-through another sandbox's T3.
-
-First set `T3_SANDBOX_MESH=1` in each host's settings and run `t3-sandbox up` there. That takes the desktop off
-443, where older versions served it, and makes the isolation check expect other sandboxes' T3 to answer. Then, in
-"grants":
+Run `t3-sandbox up` with 0.4.0 or later on every host before saving the mesh grant. That moves the desktop off
+443, where older versions served it. Then add to `grants`:
 
     {"src": ["tag:t3-sandbox"], "dst": ["tag:t3-sandbox"], "ip": ["tcp:443"]},
 
-or, if your policy uses "acls":
+Or, if your policy uses `acls`, add:
 
     {"action": "accept", "src": ["tag:t3-sandbox"], "dst": ["tag:t3-sandbox:443"]},
 
-Replace step 3's last test, which denies exactly this, with:
+Replace step 3's last test with:
 
       {"src": "tag:t3-sandbox", "proto": "tcp", "accept": ["tag:t3-sandbox:443"], "deny": ["tag:t3-sandbox:80", "tag:t3-sandbox:3773", "tag:t3-sandbox:8080", "YOUR_LOGIN:80"]}
 
-It checks that sandboxes reach each other's T3 and a sample of other ports stays shut, while the test before it
-keeps SSH, the desktop and your devices denied.
+This checks that sandboxes reach each other's T3 and a sample of other ports stays shut. The preceding test
+still denies SSH, the desktop and access to your devices.

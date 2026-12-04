@@ -41,14 +41,16 @@ check "Tailscale is connected" "${fix}t3-sandbox up" \
   as_agent 'tailscale status --json | jq -e ".BackendState == \"Running\""'
 check "Tailscale device is tagged tag:t3-sandbox" "${fix}t3-sandbox up" \
   as_agent 'tailscale status --json | jq -e ".Self.Tags // [] | index(\"tag:t3-sandbox\")"'
-# Run inside, where its probes start: the sandbox reaching your devices
-# means the tailnet policy still lets tagged devices through. The mesh
-# setting is passed in, since host settings aren't visible there.
-mesh=${T3_SANDBOX_MESH:-}
-out=$(as_agent "bash /usr/local/share/t3-sandbox/isolated.sh $(printf %q "$mesh")" 2>&1)
-case $? in
-  0) echo "ok    $name opened no SSH or HTTPS connection to your online tailnet devices$([[ $mesh != 1 ]] ||
-       echo ", other sandboxes' T3 aside (T3_SANDBOX_MESH=1)") (smoke check)" ;;
+# Run where the outbound probes start. Print allowed mesh reachability
+# separately so it doesn't obscure a failed isolation check.
+out=$(as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' 2>&1)
+status=$?
+while IFS= read -r line; do
+  [[ $line != 'info  '* ]] || echo "$line"
+done <<<"$out"
+out=$(sed '/^info  /d' <<<"$out")
+case $status in
+  0) echo "ok    $name opened no SSH to online tailnet devices or HTTPS to personal devices (smoke check)" ;;
   1) echo "FAIL  $name reached your other tailnet devices (${out//$'\n'/; })  ->  see $(dirname "$0")/tailnet-policy.md"
      failed=1 ;;
   *) echo "FAIL  isolation check couldn't tell in $name (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
@@ -61,13 +63,16 @@ check "T3 service is running" "${fix}t3-sandbox up" \
 # `t3-sandbox update` or `t3-sandbox up` restarts it.
 dns=$(as_agent 'tailscale status --json | jq -r .Self.DNSName' 2>/dev/null)
 url=https://${dns%.}/
-fetch=(curl -fsS -o /dev/null --max-time 5 --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 "$url")
+fetch=(curl --disable --noproxy '*' -fsS -o /dev/null --max-time 5 --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 "$url")
+check "T3 answers at $url from inside $name" "${fix}t3-sandbox up" as_agent "$(printf '%q ' "${fetch[@]}")"
 if tailscale status >/dev/null 2>&1; then
-  check "T3 answers at $url" "${fix}t3-sandbox up" "${fetch[@]}"
+  if "${fetch[@]}" >/dev/null 2>&1; then
+    echo "ok    This host can reach $url over the tailnet"
+  else
+    echo "FAIL  $(bash "$(dirname "$0")/tailnet-inbound.sh" "$url")  ->  see $(dirname "$0")/tailnet-policy.md"
+    failed=1
+  fi
 else
-  # From inside the sandbox instead, which shows T3 and Serve work, but not
-  # that your devices may connect.
-  check "T3 answers at $url from inside $name" "${fix}t3-sandbox up" as_agent "$(printf '%q ' "${fetch[@]}")"
   echo "info  This host isn't on the tailnet, so doctor couldn't check that your devices reach $url"
 fi
 # Two days, so one missed night (host off) doesn't fail it.
