@@ -254,7 +254,7 @@ class Tray:
         if self.status.get("update") == "release":
             self.terminal("bash", os.path.join(HERE, "upgrade.sh"), "run", T3_SANDBOX)
         else:
-            self.terminal(T3_SANDBOX, "up", "--no-prompt")
+            self.terminal(T3_SANDBOX, "up")
 
     def doctor(self):
         self.terminal(T3_SANDBOX, "doctor")

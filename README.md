@@ -85,7 +85,7 @@ policy, usually YOUR_LOGIN in the policy guide. The tailnet needs MagicDNS and H
 Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for what needs you:
 
 1. On first creation, choose memory and CPU limits for any settings you left unset. Press Enter to use the
-   displayed default. `up --no-prompt` skips these questions, as do the tray and Windows installer.
+   displayed default. The Windows installer uses `up --no-prompt` to skip these questions.
 2. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
    run `t3-sandbox up` again, since Incus can't start until then.
 3. A Tailscale login link for the sandbox's own device, tagged `tag:t3-sandbox` so it can't reach your other

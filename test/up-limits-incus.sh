@@ -6,8 +6,7 @@ set -euo pipefail
 case "$1 $2" in
   'info test-sandbox') [[ -f $T3_TEST_INCUS_STATE/instance ]] ;;
   'network show') [[ $3 == incusbr0 ]] ;;
-  'network acl') if [[ $3 == get ]]; then echo true; fi ;;
-  'network create' | 'network set' | 'profile show' | 'profile get' | 'profile edit') ;;
+  'network acl') [[ $3 != get ]] || echo true ;;
   'create images:test')
     [[ ! -f $T3_TEST_INCUS_STATE/instance ]]
     : >"$T3_TEST_INCUS_STATE/instance"
@@ -26,14 +25,12 @@ case "$1 $2" in
     done
     ;;
   'config set')
-    if [[ $4 != *=* ]]; then
-      printf '%s\n' "$5" >"$T3_TEST_INCUS_STATE/config/$4"
-      exit
-    fi
-    for entry in "${@:4}"; do printf '%s\n' "${entry#*=}" >"$T3_TEST_INCUS_STATE/config/${entry%%=*}"; done
+    for entry in "${@:4}"; do
+      if [[ $entry == *=* ]]; then printf '%s\n' "${entry#*=}" >"$T3_TEST_INCUS_STATE/config/${entry%%=*}"; fi
+    done
     ;;
   'config get') if [[ -f $T3_TEST_INCUS_STATE/config/$4 ]]; then cat "$T3_TEST_INCUS_STATE/config/$4"; fi ;;
-  'config unset') rm -f "$T3_TEST_INCUS_STATE/config/$4" ;;
+  'network create' | 'network set' | 'profile show' | 'profile get' | 'profile edit') ;;
   'config device' | 'start test-sandbox' | 'exec test-sandbox' | 'file push') ;;
   *) echo "Unexpected fake Incus request: $*" >&2; exit 2 ;;
 esac
