@@ -67,8 +67,8 @@ echo "$user ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/90-agent
 chmod 0440 /etc/sudoers.d/90-agent
 
 # The systemd user manager, and so T3 and every user unit, gets its PATH and
-# T3_SANDBOX from path.sh. Installed before the manager first starts; a running one rereads
-# generators on daemon-reload.
+# T3_SANDBOX from path.sh. Installed before the manager first starts; a
+# running one rereads generators on daemon-reload.
 chmod 0755 "$dir/path-env-generator.sh"
 install -d /etc/systemd/user-environment-generators
 ln -sfn "$dir/path-env-generator.sh" /etc/systemd/user-environment-generators/90-t3-sandbox-path
