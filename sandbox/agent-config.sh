@@ -4,19 +4,20 @@
 # sandbox. Runs as the agent user: from host/connect.sh on every `up`, and
 # from the nightly update (update.sh).
 #
-# Usage: agent-config.sh up REPO  (clone REPO if there's no clone, check the
-#                                  clone is of REPO, remember it, refresh;
-#                                  an empty REPO turns the refresh off)
-#        agent-config.sh nightly  (refresh the remembered clone, if any)
+# Usage: agent-config.sh up REPO  (remember REPO, clone it if there's no
+#                                  clone, refresh; an empty REPO turns the
+#                                  refresh off)
+#        agent-config.sh nightly  (refresh the remembered repo's clone, if any)
 #
 # A refresh fetches, fast-forwards the clone's default branch, runs `make
 # install` and re-links the sandbox's skills, which an install may replace.
 # A clone that's on another branch, has commits the default branch lacks, or
 # has changes to tracked files is someone's work in progress, so it's left
-# as it is. Those and failures are never fatal: the reason goes to a status
-# file that doctor shows as info, since an agent config that's a day behind
-# isn't a broken sandbox. Only up's clone and its check that the clone is of
-# REPO fail, as a wrong setting would.
+# as it is, and a clone of another repo than the remembered one is never
+# installed. Those and failures are never fatal, so up still publishes T3
+# and prints the pairing link: the reason goes to a status file that doctor
+# shows as info, since an agent config that's a day behind isn't a broken
+# sandbox. Only a usage error exits non-zero.
 set -euo pipefail
 
 usage='usage: agent-config.sh up REPO | nightly'
@@ -32,7 +33,7 @@ note() {
   printf '%s\n' "$*" >"$status"
 }
 # Anything unexpected also reaches doctor, not only the journal.
-trap 'note "the refresh failed (line $LINENO); see journalctl -u t3-sandbox-update or the output of up"' ERR
+trap 'note "the refresh failed (line $LINENO); see journalctl -u t3-sandbox-update or the output of up"; exit 0' ERR
 
 # up and the nightly run must not fetch, merge or install at the same time.
 # Bounded, so a hung install can't block every later up.
@@ -46,21 +47,16 @@ case $mode in
       rm -f "$state/agent-config-repo" "$status"
       exit 0
     fi
-    [[ -d $clone ]] || gh repo clone "$repo" "$clone"
-    # An existing clone of another repo would otherwise be installed silently.
-    # Its origin by URL: gh repo view alone may pick an upstream remote. A
-    # separate step, so a missing origin fails here instead of gh falling back
-    # to the current directory.
-    origin=$(git -C "$clone" remote get-url origin)
-    cloned=$(gh repo view "$origin" --json nameWithOwner --jq .nameWithOwner)
-    if [[ ${cloned,,} != "${repo,,}" ]]; then
-      echo "$clone in this sandbox is a clone of $cloned, not $repo; delete it to switch" >&2
-      exit 1
-    fi
+    # Before the clone, so the nightly run reports a clone that failed.
     printf '%s\n' "$repo" >"$state/agent-config-repo"
+    if [[ ! -d $clone ]] && ! gh repo clone "$repo" "$clone" >&2; then
+      note "couldn't clone $repo; check T3_SANDBOX_AGENT_CONFIG, then run t3-sandbox up again"
+      exit 0
+    fi
     ;;
   nightly)
     [[ -f $state/agent-config-repo ]] || exit 0
+    repo=$(<"$state/agent-config-repo")
     [[ -d $clone ]] || { note "$clone is gone; t3-sandbox up clones it again"; exit 0; }
     ;;
   *)
@@ -70,6 +66,20 @@ case $mode in
 esac
 
 g() { git -C "$clone" "$@"; }
+# Before every fetch and install, the nightly one too: a clone of another
+# repo, such as one left from an earlier setting or put there by hand, would
+# otherwise have its Makefile run. Its origin by URL: gh repo view alone may
+# pick an upstream remote. A separate step, so a missing origin fails here
+# instead of gh falling back to the current directory.
+if ! origin=$(g remote get-url origin) ||
+  ! cloned=$(gh repo view "$origin" --json nameWithOwner --jq .nameWithOwner); then
+  note "couldn't tell which repo $clone is a clone of; the next refresh tries again"
+  exit 0
+fi
+if [[ ${cloned,,} != "${repo,,}" ]]; then
+  note "$clone is a clone of $cloned, not $repo, so it's left as it is; delete it to switch"
+  exit 0
+fi
 # set-head, so a default branch renamed on GitHub is followed.
 if ! g fetch --quiet origin || ! g remote set-head origin --auto >/dev/null; then
   note "couldn't fetch from GitHub; the next refresh tries again"

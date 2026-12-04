@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # sandbox/agent-config.sh keeps a clean clone current and installed, retries
 # an install that failed without a new commit, and leaves a clone that's
-# ahead, dirty or on another branch alone, saying so for doctor. Against a
-# local origin and a fake gh. Run by `make check`.
+# ahead, dirty, on another branch or of another repo alone, saying so for
+# doctor, and never fails up. Against a local origin and a fake gh. Run by
+# `make check`.
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,10 +22,12 @@ git init -q "$origin"
 # shellcheck disable=SC2016 # make's variables
 printf 'install:\n\ttest ! -e $(HOME)/fail\n\techo x >>$(HOME)/installs\n' >"$origin/Makefile"
 git -C "$origin" add Makefile && git -C "$origin" commit -qm init
-# gh clones from the local origin and names whichever repo $tmp/name holds.
+# gh clones from the local origin and names whichever repo $tmp/name holds,
+# and fails, as when GitHub is down, while $tmp/gh-down exists.
 echo me/agent-config >"$tmp/name"
 cat >"$tmp/bin/gh" <<EOF
 #!/bin/sh
+[ ! -e "$tmp/gh-down" ] || exit 69
 case "\$1 \$2" in
   "repo clone") exec git clone -q "$origin" "\$4" ;;
   "repo view") cat "$tmp/name" ;;
@@ -115,9 +118,33 @@ upstream six
 run nightly
 expect "a nightly run with the setting off" 6 none
 
-# A clone of another repo stops up.
+run up me/agent-config
+expect "up with the setting back" 7 none
+
+# A clone of another repo is never installed, at night or by up, and doesn't
+# stop up.
 echo someone/else >"$tmp/name"
-if run up me/agent-config; then fail "up accepted a clone of another repo"; fi
+upstream seven
+run nightly || fail "a clone of another repo failed the nightly run"
+expect "a nightly run in a clone of another repo" 7 reason
+run up me/agent-config || fail "a clone of another repo stopped up"
+expect "up in a clone of another repo" 7 reason
+echo me/agent-config >"$tmp/name"
+
+# GitHub down: up carries on, without installing, and says why, also when it
+# can't clone.
+touch "$tmp/gh-down"
+run up me/agent-config || fail "up stopped while GitHub was down"
+expect "up while GitHub is down" 7 reason
+rm -rf "$clone"
+run up me/agent-config || fail "a failed clone stopped up"
+expect "up with a failed clone" 7 reason
+run nightly || fail "a missing clone failed the nightly run"
+expect "a nightly run with no clone" 7 reason
+rm "$tmp/gh-down"
+run up me/agent-config
+expect "up once GitHub is back" 8 none
+current || fail "the new clone isn't current"
 
 ((failed == 0)) && echo agent-config-ok
 exit $failed
