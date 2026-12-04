@@ -76,6 +76,29 @@ check git-lfs-reinstall sudo git lfs install --system
 # The check is doctor's own (sandbox/agents-told.sh).
 told=/usr/local/share/t3-sandbox/agents-told.sh
 check agents-told bash "$told" claude,codex,opencode,agy
+# Also when OpenCode's shared background service can't start, here because
+# another program holds its port, which made the check fail now and then in
+# CI. Against a control, so the case is real: a command that goes through
+# that service fails.
+opencode_service_down() {
+  local pid rc=0
+  python3 -c 'import socket, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen()
+print(s.getsockname()[1], flush=True); time.sleep(600)' >"$tmp/port" &
+  pid=$!
+  timeout 10 sh -c "until [ -s '$tmp/port' ]; do sleep 0.1; done" &&
+    opencode service stop >/dev/null 2>&1 &&
+    opencode service set port "$(cat "$tmp/port")" >/dev/null || rc=1
+  if ((rc == 0)) && opencode debug config >/dev/null 2>&1; then
+    echo "opencode debug config worked though its service's port was taken" >&2
+    rc=1
+  fi
+  ((rc == 0)) && { bash "$told" opencode || rc=1; }
+  opencode service unset port >/dev/null 2>&1
+  kill "$pid"
+  return $rc
+}
+check agents-told-without-opencode-service opencode_service_down
 # And it says so when a user's config undoes that: a developer_instructions
 # of theirs replaces Codex's note, and a skills folder linked as a whole gets
 # no skill. Each against a control that differs only in that, so a failure
