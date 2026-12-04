@@ -14,15 +14,15 @@ failed=0
 fail() { echo "FAIL $*" >&2; failed=1; }
 python3 "$repo/test/tailnet-policy.py" "$doc" || fail "the policy's snippets fail its tests"
 # The lines that get the login.
-json() { grep -E '^[[:space:]]*\{"src"' "$@"; }
-prose() { grep -vE '^[[:space:]]*\{"src"' "$@"; }
+json() { grep -E '^[[:space:]]*\{"(src|action)"' "$@"; }
+prose() { grep -vE '^[[:space:]]*\{"(src|action)"' "$@"; }
 check() {
   local login=$1 want=$2 out
   out=$(bash "$repo/host/tailnet-policy.sh" "$login") || { fail "exited non-zero for: $login"; return; }
   # Every line keeps its place, and only the policy's JSON lines change.
   diff <(prose "$doc") <(prose <<<"$out") >/dev/null || fail "other lines changed for: $login"
   [[ $(wc -l <<<"$out") == $(wc -l <"$doc") ]] || fail "line count changed for: $login"
-  # Each line that had the placeholder, the SSH test's too.
+  # Each line that had the placeholder, the SSH rule's and test's too.
   [[ $(json <<<"$out" | grep -cF "$want") == $(json "$doc" | grep -c YOUR_LOGIN) ]] ||
     fail "not every JSON line with YOUR_LOGIN has $want for: $login"
 }

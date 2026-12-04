@@ -112,9 +112,10 @@ sandbox still can't reach the laptop.
 ### Linking sandboxes to each other
 
 With sandboxes on several hosts, an agent in one can start threads in another, for example to move a VM-heavy job
-to the bigger machine. Each host needs `T3_SANDBOX_MESH=1` in its settings and the mesh block from
-[host/tailnet-policy.md](host/tailnet-policy.md), which lets sandboxes reach each other on 443, T3's port, and on
-nothing else. They still can't reach your own devices.
+to the bigger machine. Each host needs `T3_SANDBOX_MESH=1` in its settings, and your tailnet policy needs the mesh
+block from [host/tailnet-policy.md](host/tailnet-policy.md), which lets sandboxes reach each other on 443, T3's
+port, and on nothing else. They still can't reach your own devices. Set the setting first and run `t3-sandbox up`
+on every host, which takes the desktop off 443, where older versions served it; only then add the mesh block.
 
 Then link them in T3: run `t3-sandbox pair` on one sandbox's host, add the link as an environment in the other
 sandbox's T3, and tick "Also link … back" so each can send work to the other. Link with full access. T3 doesn't let
@@ -416,9 +417,10 @@ While running it uses about 150 MB of memory; stopped, it uses none. The display
 agents' screen coordinates don't change when you resize your window; your browser scales it to fit.
 
 The address is `https://<name>.<tailnet>.ts.net:8443/`, a Tailscale Serve port of its own, so it's on the tailnet
-only. The tailnet policy grants that port to your devices and never to other sandboxes, which may reach T3 on 443
-(see [Linking sandboxes to each other](#linking-sandboxes-to-each-other)). Older versions served the desktop at
-`/desktop` beside T3; `up` removes that and you add port 8443 to the policy's grant
+only. The tailnet policy grants that port to your own devices, by your login, and never to other members of your
+tailnet or to other sandboxes, which may reach T3 on 443 (see
+[Linking sandboxes to each other](#linking-sandboxes-to-each-other)). Older versions served the desktop at
+`/desktop` beside T3; `up` removes that and you add the desktop's rule to the policy
 ([host/tailnet-policy.md](host/tailnet-policy.md), step 2). It carries a VNC password in the part after `#`, which browsers don't send to the server. The
 password is new on every start, so an address you shared stops working once the desktop restarts. It guards against
 other people on your tailnet, since anyone in the desktop has the agent's root.
