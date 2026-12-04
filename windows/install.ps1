@@ -274,7 +274,11 @@ function Confirm-Kvm {
   }
   Invoke-Native $wsl --shutdown | Out-Null
   # The shutdown also stopped the distro that the boot task keeps running.
-  if (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue) {
+  # Its keep-running.ps1 outlives the shutdown and finds the distro running
+  # again once something starts it, as Test-DistroKvm below does, so the
+  # restart is only for a clean log line. Only when elevated: the task is an
+  # admin's, so Stop-ScheduledTask throws for the tray's unelevated -Update.
+  if ((Test-Admin) -and (Get-ScheduledTask -TaskName 't3-sandbox' -ErrorAction SilentlyContinue)) {
     if (-not (Invoke-BootTask)) { Write-Warning "The start-at-boot task couldn't start the distro again; see $dir\keep-running.log." }
   }
   if (Test-DistroKvm) { return $true }

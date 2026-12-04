@@ -47,6 +47,9 @@ jobs:
       - name: Boot task probe
         if: ${{ !cancelled() }}
         run: .\test\windows-boot-task.ps1
+      - name: KVM prompt probe
+        if: ${{ !cancelled() }}
+        run: .\test\windows-kvm-prompt.ps1
       - name: Install twice, start the boot task, uninstall
         # Also after an earlier failure, so one push reports them all.
         if: ${{ !cancelled() }}
