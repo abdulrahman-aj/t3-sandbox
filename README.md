@@ -109,6 +109,19 @@ t3 environment link https://<sandbox>.<tailnet>.ts.net --pairing-code <code> --a
 The address and code are the link's two halves: the code is what follows `#token=`. Linking lets the laptop in; the
 sandbox still can't reach the laptop.
 
+### Linking sandboxes to each other
+
+With sandboxes on several hosts, an agent in one can start threads in another, for example to move a VM-heavy job
+to the bigger machine. Each host needs `T3_SANDBOX_MESH=1` in its settings and the mesh block from
+[host/tailnet-policy.md](host/tailnet-policy.md), which lets sandboxes reach each other on 443, T3's port, and on
+nothing else. They still can't reach your own devices.
+
+Then link them in T3: run `t3-sandbox pair` on one sandbox's host, add the link as an environment in the other
+sandbox's T3, and tick "Also link … back" so each can send work to the other. Link with full access. T3 doesn't let
+work it forwarded through a link go further than that link's access allows, so a lower-access link stops a delegated
+thread from delegating again. Pairing stays manual: nothing hands out pairing codes, so a code you pasted is still
+the only way into a sandbox's T3.
+
 Each machine gets its own Claude and Codex login, because subscription refresh tokens rotate and a shared copy
 would sign one machine out. The OpenCode Go key is a fixed API key, so `up` copies this host's into the sandbox if
 this host has one.
@@ -134,12 +147,22 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_AGENT_CONFIG` | unset | A GitHub repo (`owner/name`, may be private; other hosts aren't supported) cloned into the sandbox, whose `make install` deploys your agent instructions and skills |
 | `T3_SANDBOX_POOL_SIZE` | `100GiB` | The most host disk the sandbox and its snapshots can take; read by the first `up` and by `migrate-storage` |
 | `T3_SANDBOX_IMAGE` | `images:ubuntu/26.04` | The sandbox's image |
-| `T3_SANDBOX_VMS` | unset | `1` lets agents run VMs in the sandbox (see [VMs in the sandbox](#vms-in-the-sandbox)) |
-| `T3_SANDBOX_MEMORY` | `16GiB` | The sandbox's memory limit (see [Limits](#limits)) |
+| `T3_SANDBOX_MEMORY` | `16GiB`, or three quarters of the host's RAM if less | The sandbox's memory limit (see [Limits](#limits)) |
 | `T3_SANDBOX_CPUS` | `all` | How many of the host's CPUs the sandbox may use |
 | `T3_SANDBOX_CPU_PRIORITY` | `low` | `low` lets the host's own programs take the CPU first; `normal` shares it evenly |
 | `T3_SANDBOX_STAY_AWAKE` | `1` | `0` lets the host sleep when idle while the sandbox runs (see [Staying awake](#staying-awake)) |
-| `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out |
+| `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out, and turns on T3's providers for OpenCode and Antigravity, which T3 leaves off |
+| `T3_SANDBOX_SSH` | unset | `1` lets your own devices Tailscale-SSH into the sandbox as `agent`, once you add the SSH block from [host/tailnet-policy.md](host/tailnet-policy.md). Inbound only |
+| `T3_SANDBOX_MESH` | unset | `1` tells `up` and `doctor` that sandboxes may reach each other's T3 (see [Linking sandboxes to each other](#linking-sandboxes-to-each-other)) |
+
+`T3_SANDBOX_VMS` is gone: every sandbox gets KVM now (see [VMs in the sandbox](#vms-in-the-sandbox)). A config that
+still sets it gets a notice to delete the line.
+
+`T3_SANDBOX_AGENT_CONFIG` is kept current. Every `up` and the nightly update fetch the clone, fast-forward its
+default branch, run `make install` again and re-link the sandbox's skills. A clone with uncommitted changes to
+tracked files, commits of its own or another branch checked out is left as it is. That and any failure show in
+`t3-sandbox doctor` as `info`, never as a failure; a failed install is retried on the next run. `up` with an empty
+`T3_SANDBOX_AGENT_CONFIG` turns the nightly refresh off until an `up` sets it again.
 
 The sandbox's disk is btrfs, for snapshots that cost only what changed after them. It lives in a file under
 `/var/lib/incus/disks` that grows as the sandbox writes, up to `T3_SANDBOX_POOL_SIZE` with snapshots included, on

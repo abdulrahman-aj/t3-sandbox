@@ -42,10 +42,13 @@ check "Tailscale is connected" "${fix}t3-sandbox up" \
 check "Tailscale device is tagged tag:t3-sandbox" "${fix}t3-sandbox up" \
   as_agent 'tailscale status --json | jq -e ".Self.Tags // [] | index(\"tag:t3-sandbox\")"'
 # Run inside, where its probes start: the sandbox reaching your devices
-# means the tailnet policy still lets tagged devices through.
-out=$(as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' 2>&1)
+# means the tailnet policy still lets tagged devices through. The mesh
+# setting is passed in, since host settings aren't visible there.
+mesh=${T3_SANDBOX_MESH:-}
+out=$(as_agent "bash /usr/local/share/t3-sandbox/isolated.sh $(printf %q "$mesh")" 2>&1)
 case $? in
-  0) echo "ok    $name opened no SSH or HTTPS connection to your online tailnet devices (smoke check)" ;;
+  0) echo "ok    $name opened no SSH or HTTPS connection to your online tailnet devices$([[ $mesh != 1 ]] ||
+       echo ", other sandboxes' T3 aside (T3_SANDBOX_MESH=1)") (smoke check)" ;;
   1) echo "FAIL  $name reached your other tailnet devices (${out//$'\n'/; })  ->  see $(dirname "$0")/tailnet-policy.md"
      failed=1 ;;
   *) echo "FAIL  isolation check couldn't tell in $name (${out//$'\n'/; })  ->  ${fix}t3-sandbox up"
