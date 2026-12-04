@@ -296,7 +296,7 @@ function Install-Distro {
   $code = 0
   try { Invoke-Distro root bash /var/tmp/t3-sandbox-setup.sh $computer } catch { $code = $LASTEXITCODE }
   if ($code -notin 0, 100) { throw "Setting up the distro failed with exit code $code." }
-  if ($code -eq 100) {
+  if ($code -in 0, 100) {
     # systemd and the default user take effect only when the distro starts.
     Write-Host "    restarting $distro for its new wsl.conf"
     Invoke-Native $wsl --terminate $distro
