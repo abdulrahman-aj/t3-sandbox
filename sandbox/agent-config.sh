@@ -26,14 +26,17 @@ clone=~/agent-config
 state=~/.local/state/t3-sandbox
 # Read by host/doctor.sh: why the clone isn't current, or no file.
 status=$state/agent-config-status
-mkdir -p "$state"
 
+# Also when the status file can't be written, so the note still reaches
+# up's output and the trap below still exits 0.
 note() {
   echo "agent-config: $*" >&2
-  printf '%s\n' "$*" >"$status"
+  printf '%s\n' "$*" 2>/dev/null >"$status" || true
 }
-# Anything unexpected also reaches doctor, not only the journal.
+# Anything unexpected also reaches doctor, not only the journal. Set before
+# the first step that can fail, the state directory's creation included.
 trap 'note "the refresh failed (line $LINENO); see journalctl -u t3-sandbox-update or the output of up"; exit 0' ERR
+mkdir -p "$state"
 
 # up and the nightly run must not fetch, merge or install at the same time.
 # Bounded, so a hung install can't block every later up.

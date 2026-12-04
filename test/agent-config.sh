@@ -146,5 +146,11 @@ run up me/agent-config
 expect "up once GitHub is back" 8 none
 current || fail "the new clone isn't current"
 
+# State that can't be written, here a file where its directory goes: up
+# still carries on.
+rm -rf "$HOME/.local/state" && touch "$HOME/.local/state"
+run up me/agent-config || fail "a state directory that can't be made stopped up"
+rm "$HOME/.local/state"
+
 ((failed == 0)) && echo agent-config-ok
 exit $failed
