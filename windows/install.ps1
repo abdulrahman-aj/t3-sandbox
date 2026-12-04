@@ -137,7 +137,7 @@ function Merge-WslConfig([hashtable]$want) {
         if ($lines[$i] -match '^\s*\[(.+)\]\s*$') {
           if ($start -ge 0) { $end = $i; break }
           if ($Matches[1].Trim() -eq $section) { $start = $i }
-        } elseif ($start -ge 0 -and $lines[$i] -match "^\s*$key\s*=\s*(.*?)\s*$") {
+        } elseif ($start -ge 0 -and $lines[$i] -match "^\s*unused-$key\s*=\s*(.*?)\s*$") {
           $at = $i; $old = $Matches[1]
         }
       }
