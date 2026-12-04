@@ -15,17 +15,21 @@ agents=("$@")
 # Every run, as `t3 up` resets LAN and Connect: T3 saves "off" by leaving the
 # key out, so an unset key can't tell a user's choice from no choice.
 #
-# Also the providers for the agents installed here that T3 leaves off until
-# enabled: OpenCode and Antigravity (DEFAULT_DISABLED_PROVIDER_DRIVERS in its
-# packages/contracts/src/settings.ts). Otherwise doctor says OpenCode is
-# signed in while T3 refuses to start it. Antigravity runs the agy that mise
+# Also the providers of the agents t3-sandbox manages, each on exactly when
+# its agent is installed here. T3 leaves OpenCode and Antigravity off until
+# enabled (DEFAULT_DISABLED_PROVIDER_DRIVERS in its
+# packages/contracts/src/settings.ts), so doctor would say OpenCode is signed
+# in while T3 refused to start it. Provisioning removes the CLI of an agent
+# dropped from T3_SANDBOX_AGENTS, so its provider goes off rather than
+# offering threads that can't start. Antigravity runs the agy that mise
 # installs, not one T3 picks by itself. Merged into what T3 wrote, such as
-# Antigravity's sign-in method; Claude and Codex are on by default, so their
-# entries (Codex's setupMode) are left as T3 wrote them.
+# Codex's setupMode and Antigravity's sign-in method; other providers are
+# left as they are.
 enable=()
 for agent in "${agents[@]}"; do
   case $agent in
-    opencode) enable+=(opencode) ;;
+    claude) enable+=(claudeAgent) ;;
+    codex | opencode) enable+=("$agent") ;;
     agy) enable+=(antigravity) ;;
   esac
 done
@@ -40,8 +44,11 @@ real=$(readlink -f "$settings")
 new=$(jq -s --arg agy ~/.local/share/mise/shims/agy 'if length == 0 then {}
   elif length == 1 and (.[0] | type) == "object" then .[0]
   else error("not one JSON object") end | .linkedEnvironmentsEnabled = true
-  | reduce $ARGS.positional[] as $id (.; .providerInstances[$id] |= ({driver: $id} + (. // {}) + {enabled: true}
-      | if $id == "antigravity" then .config.binaryPath = $agy else . end))' --args "${enable[@]}" <"$real")
+  | $ARGS.positional as $on
+  | reduce ("claudeAgent", "codex", "opencode", "antigravity") as $id (.;
+      .providerInstances[$id] |= ({driver: $id} + (. // {}) + {enabled: ($on | index($id) != null)}
+        | if $id == "antigravity" and .enabled then .config.binaryPath = $agy else . end))' \
+  --args "${enable[@]}" <"$real")
 tmp=$(mktemp -p "${real%/*}")
 # The mode after the write, so a read-only file can still be replaced.
 { printf '%s\n' "$new" >"$tmp" && chmod --reference="$real" "$tmp" && mv "$tmp" "$real"; } ||

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# sandbox/t3-settings.sh turns on linked environments and the providers T3
-# leaves off for the agents installed, keeps every key T3 wrote, and leaves
-# a file it can't read as JSON alone. Run by `make check`.
+# sandbox/t3-settings.sh turns on linked environments, turns each provider
+# t3-sandbox manages on or off with its agent, keeps every key T3 wrote, and
+# leaves a file it can't read as JSON alone. Run by `make check`.
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,33 +22,40 @@ holds() {
 
 # A new file: private, as T3 creates it.
 run claude codex agy opencode
-holds "a new file" '.linkedEnvironmentsEnabled and .providerInstances.opencode.enabled and
-  .providerInstances.antigravity.enabled'
+holds "a new file" '.linkedEnvironmentsEnabled and
+  ([.providerInstances[] | .enabled] == [true, true, true, true])'
 [[ $(stat -c %a "$file") == 600 ]] || { echo "FAIL a new file has mode $(stat -c %a "$file")" >&2; failed=1; }
 
 # What T3 wrote stays: Codex's setup mode, Antigravity's sign-in method, a
-# disabled Claude and other settings. The providers turned on get T3's driver
-# and Antigravity the agy that mise installs.
+# provider t3-sandbox doesn't manage and other settings. The providers turned
+# on get T3's driver and Antigravity the agy that mise installs.
 cat >"$file" <<'EOF'
 {"theme": "dark",
  "providerInstances": {
    "codex": {"driver": "codex", "config": {"setupMode": "managed"}},
-   "claudeAgent": {"driver": "claudeAgent", "enabled": false},
+   "cursor": {"driver": "cursor", "enabled": true, "config": {"x": 1}},
    "antigravity": {"driver": "antigravity", "config": {"authMethod": "oauth-personal"}}}}
 EOF
 run claude codex agy opencode
 # shellcheck disable=SC2016 # a jq variable
 holds "T3's keys" --arg agy "$HOME/.local/share/mise/shims/agy" '.theme == "dark" and .linkedEnvironmentsEnabled and
-  .providerInstances.codex == {driver: "codex", config: {setupMode: "managed"}} and
-  .providerInstances.claudeAgent.enabled == false and
+  .providerInstances.codex == {driver: "codex", enabled: true, config: {setupMode: "managed"}} and
+  .providerInstances.claudeAgent == {driver: "claudeAgent", enabled: true} and
   .providerInstances.antigravity == {driver: "antigravity", enabled: true,
     config: {authMethod: "oauth-personal", binaryPath: $agy}} and
-  .providerInstances.opencode == {driver: "opencode", enabled: true}'
+  .providerInstances.opencode == {driver: "opencode", enabled: true} and
+  .providerInstances.cursor == {driver: "cursor", enabled: true, config: {x: 1}}'
 
-# Only the agents installed.
-echo '{}' >"$file"
-run claude codex
-holds "agents not installed" '.linkedEnvironmentsEnabled and (has("providerInstances") | not)'
+# Agents dropped from the list: their providers go off, while T3's keys and
+# the other providers stay.
+run codex
+holds "agents dropped" '.providerInstances.codex.enabled and .providerInstances.codex.config.setupMode == "managed" and
+  ([.providerInstances.claudeAgent, .providerInstances.opencode, .providerInstances.antigravity
+    | .enabled] == [false, false, false]) and
+  .providerInstances.antigravity.config.authMethod == "oauth-personal" and .providerInstances.cursor.enabled'
+# And back on when listed again.
+run claude codex agy opencode
+holds "agents added back" '[.providerInstances[] | .enabled] | all'
 
 # Through a link, as agent-config may make it: the target changes, the link stays.
 mv "$file" "$tmp/target.json"
@@ -59,8 +66,9 @@ holds "a linked file" '.providerInstances.opencode.enabled'
 
 # Not one JSON object: an error, and the file stays as it was.
 printf '[1]\n' >"$tmp/target.json"
+cp "$tmp/target.json" "$tmp/before.json"
 if run opencode; then echo "FAIL accepted a file that isn't one JSON object" >&2; failed=1; fi
-[[ $(cat "$tmp/target.json") == '[1]' ]] || { echo "FAIL changed a file that isn't one JSON object" >&2; failed=1; }
+cmp -s "$tmp/target.json" "$tmp/before.json" || { echo "FAIL changed a file that isn't one JSON object" >&2; failed=1; }
 
 ((failed == 0)) && echo t3-settings-ok
 exit $failed
