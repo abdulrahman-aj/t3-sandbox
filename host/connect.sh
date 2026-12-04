@@ -86,21 +86,10 @@ as_agent 't3 up --no-lan --no-connect --yes'
 # Also takes the desktop off 443, where older versions served it, or stops up.
 as_agent 'bash /usr/local/share/t3-sandbox/serve-t3.sh'
 
-# The policy's inbound rule, which the outbound smoke check can't see. Only
-# a host on the tailnet can tell: without one (Tailscale off on this host, or
-# a WSL host's Windows), a failure here proves nothing.
 dns=$(ts_jq -r .Self.DNSName)
-url=https://${dns%.}/
-for _ in 1 2 3 4 5; do
-  status=0
-  bash "$(dirname "$0")/https-connects.sh" "$url" || status=$?
-  ((status == 0)) && exit 0
-  ((status == 1)) || break
-  sleep 2
-done
-if ((status == 1)) && tailscale status >/dev/null 2>&1; then
-  bash "$(dirname "$0")/tailnet-inbound.sh" "$url" >&2
+status=0
+bash "$(dirname "$0")/t3-ready.sh" "$name" "https://${dns%.}/" up || status=$?
+if ((status == 1)); then
   show_policy
-  exit 1
 fi
-echo "Couldn't check $url from this host. If it doesn't open on your devices, see $(dirname "$0")/tailnet-policy.md." >&2
+exit "$status"
