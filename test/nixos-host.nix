@@ -4,6 +4,7 @@
     /etc/nixos/configuration.nix
     /root/t3-sandbox/nix/module.nix
   ];
+  users.users.link-probe.isNormalUser = true;
   t3-sandbox = {
     enable = true;
     user = "root";
