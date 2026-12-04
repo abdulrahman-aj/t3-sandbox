@@ -147,7 +147,8 @@ refreshes its GitHub token, and puts T3's remote access back to the settings abo
 
 Read by every command from `~/.config/t3-sandbox/config`, one `NAME=value` per line (`#` starts a comment
 line), so they apply whichever shell you use. An environment variable of the same name overrides the file, even
-when empty: `T3_SANDBOX_AGENT_CONFIG= t3-sandbox up` skips the agent config once.
+when empty: `T3_SANDBOX_AGENT_CONFIG= t3-sandbox up` skips the agent config, and pauses its nightly refresh until
+the next `up` with it set.
 
 ```sh
 T3_SANDBOX_AGENT_CONFIG=you/agent-config
@@ -164,8 +165,8 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_CPUS` | `all` | How many of the host's CPUs the sandbox may use |
 | `T3_SANDBOX_CPU_PRIORITY` | `low` | `low` lets the host's own programs take the CPU first; `normal` shares it evenly |
 | `T3_SANDBOX_STAY_AWAKE` | `1` | `0` lets the host sleep when idle while the sandbox runs (see [Staying awake](#staying-awake)) |
-| `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out, and turns on T3's providers for OpenCode and Antigravity, which T3 leaves off |
-| `T3_SANDBOX_SSH` | unset | `1` lets your own devices Tailscale-SSH into the sandbox as `agent`, once you add the SSH block from [host/tailnet-policy.md](host/tailnet-policy.md). Inbound only |
+| `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out and turns their T3 providers off, and turns on the providers of the ones you list, OpenCode's and Antigravity's included, which T3 leaves off |
+| `T3_SANDBOX_SSH` | unset | `1` lets your own devices, not other members of your tailnet, Tailscale-SSH into the sandbox as `agent`, once you add the SSH block from [host/tailnet-policy.md](host/tailnet-policy.md). Inbound only |
 | `T3_SANDBOX_MESH` | unset | `1` tells `up` and `doctor` that sandboxes may reach each other's T3 (see [Linking sandboxes to each other](#linking-sandboxes-to-each-other)) |
 
 `T3_SANDBOX_VMS` is gone: every sandbox gets KVM now (see [VMs in the sandbox](#vms-in-the-sandbox)). A config that
@@ -309,10 +310,10 @@ Each limit comes from the first of these that sets it:
 marks a limit set with `t3-sandbox limits`, and a `!` marks a setting that changed since it was applied.
 
 The memory limit is a ceiling, not a reservation: memory the sandbox doesn't use stays with the host. The default
-never exceeds three quarters of the host's RAM, rounded down to a whole GiB, so a job that runs away is killed
-inside the sandbox while the host keeps a quarter for itself; on a 14 GiB laptop that's 10 GiB. A limit you set
-above the host's RAM still applies as set, since swap or zram can make room for it. A limit
-below the sandbox's use makes the kernel drop the sandbox's file cache. Below what its processes hold, the kernel
+never exceeds three quarters of the host's RAM, rounded down to a whole GiB (or a MiB below 1 GiB), so a job that
+runs away is killed inside the sandbox while the host keeps a quarter for itself; on a 14 GiB laptop that's 10 GiB.
+A limit you set above the host's RAM still applies as set, since swap or zram can make room for it. A limit below
+the sandbox's use makes the kernel drop the sandbox's file cache. Below what its processes hold, the kernel
 would kill processes in the sandbox, maybe T3 or an agent, until the rest fits. So `t3-sandbox limits` refuses
 such a limit and says how much the sandbox needs; stop some work in the sandbox first or pick a bigger value. The
 rest of that command doesn't apply either, as with any refused argument. To take load off the host while the

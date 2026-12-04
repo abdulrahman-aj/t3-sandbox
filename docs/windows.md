@@ -315,7 +315,7 @@ Each item is a gate or an unknown, in order. The spike runs on a Windows 11 boot
 for turning on Virtual Machine Platform there.
 
 1. **KVM gate.** After a cold reboot, with no manual `modprobe`: `/dev/kvm` and `/dev/vhost-vsock` in the distro,
-   then `incus launch --vm` in the distro, then the repo's host test inside the sandbox with `T3_SANDBOX_VMS=1`.
+   then `incus launch --vm` in the distro, then the repo's host test inside the sandbox.
    Record the CPU vendor and time a VM boot against the same machine's Linux boot.
 2. **Lifecycle gate.** Cold boot without logging in, with the S4U task, and reach T3 over HTTPS from another device.
    Log in, log out, sleep and resume, and check again. Then, right after a wake, leave it idle past a short sleep
@@ -344,7 +344,7 @@ The spike ran on 2026-12-02 on a Windows 11 machine with an AMD Ryzen 7 9700X, W
 1. **KVM: passed.** After a cold reboot, with no manual `modprobe`, `/dev/kvm` was in the distro, and QEMU ran with
    KVM and vsock. An Incus VM inside the sandbox booted to its first exec in 19.4 seconds. The VM needed `ovmf`,
    `qemu-utils` and `qemu-system-modules-spice` installed in the sandbox first, which provisioning leaves out on Linux
-   hosts too. Two parts weren't run: the repo's host test inside the sandbox with `T3_SANDBOX_VMS=1`, and a timed
+   hosts too. Two parts weren't run: the repo's host test inside the sandbox, with VMs on, and a timed
    boot on the same machine's Linux install, so there's no comparison.
 2. **Lifecycle: not run yet.** It needs restarts, a login and a sleep at the machine, with the installer's
    start-at-boot task in place.
