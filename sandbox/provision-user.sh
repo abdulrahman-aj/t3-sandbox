@@ -30,15 +30,32 @@ done
 
 # The chosen agent CLIs, plus uv for Python projects and yq for YAML.
 # mise's yq is mikefarah's jq-like one, not Ubuntu's Python wrapper of the
-# same name. Agents can add more with `mise use -g`. Retried because mise
-# checks some tools' signatures against Sigstore, whose TUF CDN sometimes
-# fails a request; verification stays on, and a lasting failure still stops
-# provisioning after the third try.
+# same name. Agents can add more with `mise use -g`, and pin versions there.
+# Only what mise.toml lacks goes through `mise use`, which would rewrite a
+# pin (opencode = "2.3.0") to the version it's given.
+# Retried because mise checks some tools' signatures against Sigstore, whose
+# TUF CDN sometimes fails a request; verification stays on, and a lasting
+# failure still stops provisioning after the third try.
+tools=(node@lts "${agents[@]}" uv yq)
+configured=$(mise ls --global --json | jq -r 'keys[]')
+new=()
+for tool in "${tools[@]}"; do
+  grep -qx "${tool%@*}" <<<"$configured" || new+=("$tool")
+done
 for try in 1 2 3; do
-  mise use -g node@lts "${agents[@]}" uv yq && break
+  ((${#new[@]} == 0)) || mise use -g "${new[@]}" && break
   ((try < 3)) || exit 1
   sleep 10
 done
+# The rest installed as mise.toml asks, and the agents updated as the
+# nightly update does (update.sh), both keeping pins. doctor names `up` as
+# the fix for an outdated agent, such as an OpenCode without the
+# --standalone that sandbox/agents-told.sh uses. Not fatal: both need a
+# registry for anything not installed yet, including a newer "latest", and
+# one that can't be reached mustn't stop the rest of `up`. doctor reports
+# an agent that's missing or stays too old.
+{ mise install "${tools[@]%@*}" && mise upgrade "${agents[@]}"; } ||
+  echo "Couldn't install or update the agent CLIs; the nightly update tries again." >&2
 # An agent dropped from the list is removed too, so the sandbox has the ones
 # you chose whether it's new or not. Only those in the config: unuse warns
 # about the others.
@@ -52,6 +69,16 @@ done
 # Trusts project configs (mise.toml) under the agent's home, so a cloned
 # repo's tools and env load without mise asking first. See TODO.md.
 mise settings set trusted_config_paths "$HOME"
+
+# OpenCode creates its database on first use and doesn't guard against two
+# processes doing it at once: when two start together in a home without one
+# (T3's provider and doctor's checks, say), one dies with "table ... already
+# exists". So it's created here, alone, before T3 is installed and starts
+# OpenCode. A no-op once the database exists; a failure shows OpenCode's
+# error but doesn't stop provisioning, and doctor's check repeats it.
+if [[ " ${agents[*]} " == *" opencode "* ]]; then
+  opencode debug config --standalone >/dev/null || true
+fi
 
 command -v t3 >/dev/null || npx -y t3@latest install
 

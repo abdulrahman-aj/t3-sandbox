@@ -43,9 +43,13 @@ sign_in() {
   if [[ $1 == opencode ]]; then
     # Decided in the sandbox, so a failed incus exec (a stopped sandbox) or
     # opencode reads as unknown: only a listing without the key is signed out.
+    # --standalone in the sandbox, which always has a current OpenCode: a
+    # private server rather than the shared background service, which can
+    # fail to start (sandbox/agents-told.sh says more). Not on this host,
+    # whose OpenCode may predate the flag.
     seen=''
     # shellcheck disable=SC2016 # expanded in the sandbox
-    state=$(as_agent 'list=$(opencode auth list 2>/dev/null) || exit 1
+    state=$(as_agent 'list=$(opencode auth list --standalone 2>/dev/null) || exit 1
       case $list in *"OpenCode Go"*) echo authenticated ;; *) echo unauthenticated ;; esac') ||
       state=unknown
     return 0
@@ -76,7 +80,7 @@ case $mode in
       opencode auth list 2>/dev/null | grep 'OpenCode Go' >/dev/null; then
       # The import reports its count on stderr, so that's shown only on
       # failure. Then the lines below say how to sign in instead.
-      err=$(opencode auth export 'OpenCode Go' | incus exec "$name" -- su - agent -c 'opencode auth import' 2>&1 >/dev/null) ||
+      err=$(opencode auth export 'OpenCode Go' | incus exec "$name" -- su - agent -c 'opencode auth import --standalone' 2>&1 >/dev/null) ||
         echo "Couldn't copy this host's OpenCode Go key: $err" >&2
     fi
     settings='' commands=()
