@@ -53,9 +53,9 @@ Deferred decisions, each with the reason it was deferred. Remove an entry once i
   agent-vm.
 - [ ] **What T3 now does itself.** A review against T3 Code 0.1.13 found work this project could hand back to T3.
   Deferred because none of it blocks anything today, and the Serve change needs the tests below:
-  - `host/t3-ready.sh` accepts any successful HTTP answer. Probing `/.well-known/t3/environment` would prove it's T3 that
-    answered. A comment in `sandbox/t3-settings.sh` about how `t3 up` stores the LAN setting is out of date: 0.1.13
-    writes `T3CODE_LAN=false` to `service.env`.
+  - `host/t3-ready.sh` accepts any successful HTTP answer. Probing `/.well-known/t3/environment` would prove it's
+    T3 that answered. A comment in `sandbox/t3-settings.sh` about how `t3 up` stores the LAN setting is out of
+    date: 0.1.13 writes `T3CODE_LAN=false` to `service.env`.
   - T3 can publish itself over Tailscale Serve (`T3CODE_TAILSCALE_SERVE=true`, `T3CODE_TAILSCALE_SERVE_PORT=443` in
     its service environment), which could replace `sandbox/serve-t3.sh`. Keep the `/desktop` cleanup and the
     readiness check. First test a cold boot, a T3 restart and a tailscaled restart in a throwaway sandbox, since
