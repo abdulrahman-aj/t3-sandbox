@@ -77,9 +77,10 @@ check git-lfs-reinstall sudo git lfs install --system
 told=/usr/local/share/t3-sandbox/agents-told.sh
 check agents-told bash "$told" claude,codex,opencode,agy
 # Also when OpenCode's shared background service can't start, here because
-# another program holds its port, which made the check fail now and then in
-# CI. Against a control, so the case is real: a command that goes through
-# that service fails.
+# another program holds its port. That gives the failure the check showed
+# now and then in CI; what stopped the service there is unknown, since the
+# check then discarded OpenCode's errors. Against a control, so the case is
+# real: a command that goes through that service fails.
 opencode_service_down() {
   local pid rc=0
   python3 -c 'import socket, time
