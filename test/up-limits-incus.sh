@@ -33,6 +33,10 @@ case "$1 $2" in
   'config get') if [[ -f $T3_TEST_INCUS_STATE/config/$4 ]]; then cat "$T3_TEST_INCUS_STATE/config/$4"; fi ;;
   'exec test-sandbox')
     case $4 in
+      su)
+        # Drain the token pipe like gh does, so the producer can't get SIGPIPE.
+        if [[ ${8-} == *--with-token* ]]; then cat >/dev/null; fi
+        ;;
       sh)
         status=$(jq -cn --arg tags "$(cat "$T3_TEST_INCUS_STATE/tags")" \
           '{BackendState:"Running",Self:{DNSName:"test.example.ts.net.",Tags:($tags | split(","))}}')
