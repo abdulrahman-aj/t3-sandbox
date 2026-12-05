@@ -49,13 +49,23 @@ if [[ ! -e /etc/docker/daemon.json ]]; then
   systemctl reload docker
 fi
 
-# kvm: each time the sandbox boots, Ubuntu's udev and tmpfiles rules make
-# /dev/kvm and /dev/vhost-vsock 0660 group kvm (host/create.sh passes them in).
+# On boot, the sandbox's udev rules can give the VM devices and GPU render
+# nodes to kvm and render respectively, with no access for other users.
+device_groups=(kvm)
+for node in /dev/dri/renderD*; do
+  [[ -c $node ]] || continue
+  getent group render >/dev/null || groupadd --system render
+  device_groups+=(render)
+  break
+done
+device_group_list=$(IFS=,; echo "${device_groups[*]}")
 if ! id "$user" >/dev/null 2>&1; then
-  useradd --create-home --shell /bin/bash --groups sudo,docker,kvm "$user"
-elif [[ " $(id -nG "$user") " != *" kvm "* ]]; then
-  # A sandbox from before VMs were always on, where useradd was skipped.
-  usermod -aG kvm "$user"
+  useradd --create-home --shell /bin/bash --groups "sudo,docker,$device_group_list" "$user"
+else
+  groups=" $(id -nG "$user") "
+  for group in "${device_groups[@]}"; do
+    [[ $groups == *" $group "* ]] || usermod -aG "$group" "$user"
+  done
 fi
 # Full permission inside the sandbox so agents never stop to ask; the
 # container is the boundary. sudo keeps Ubuntu's secure_path: the agent's
@@ -72,17 +82,18 @@ install -d /etc/systemd/user-environment-generators
 ln -sfn "$dir/path-env-generator.sh" /etc/systemd/user-environment-generators/90-t3-sandbox-path
 # Keeps the T3 user service running without an open login session.
 loginctl enable-linger "$user"
-# A running user manager keeps the groups it started with, and so would T3
-# and its agents. Decided from the manager's own groups, not from whether
-# usermod just ran: an upgrade interrupted after it, or a sandbox that had
-# T3_SANDBOX_VMS=1 and never restarted, has the group in /etc/group but not
-# in the manager. Restarting it restarts T3, once.
+# An interrupted upgrade can leave the group in /etc/group while the running
+# manager still has its old groups. Check the manager before restarting T3.
 unit=user@$(id -u "$user").service
 pid=$(systemctl show --property MainPID --value "$unit")
-kvm=$(getent group kvm | cut -d: -f3)
-if ((pid)) && ! awk -v g="$kvm" '$1 == "Groups:" { for (i = 2; i <= NF; i++) if ($i == g) found = 1 }
-    END { exit !found }' "/proc/$pid/status"; then
-  systemctl restart "$unit"
+if ((pid)); then
+  gids=$(getent group "${device_groups[@]}" | cut -d: -f3)
+  if ! awk -v gids="$gids" '
+    BEGIN { split(gids, ids); for (i in ids) missing[ids[i]] = 1 }
+    $1 == "Groups:" { for (i = 2; i <= NF; i++) delete missing[$i] }
+    END { exit (length(missing) != 0) }' "/proc/$pid/status"; then
+    systemctl restart "$unit"
+  fi
 else
   systemctl start "$unit"
 fi

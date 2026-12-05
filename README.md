@@ -419,6 +419,11 @@ the first `up` adds `agent` to the `kvm` group and restarts the agent's user man
 sandbox already shares the host's kernel, so this adds to the kernel code an agent can reach without changing the
 kind of risk.
 
+When the host has GPU render nodes (`/dev/dri/renderD*`), `up` also passes them into the sandbox so QEMU can
+use `virtio-gpu-gl` with an EGL display. Passing these nodes makes the host's GPU kernel driver reachable from the
+sandbox. Only render nodes are passed through, so the sandbox gets GPU rendering and compute without display
+mode setting.
+
 Provisioning doesn't install Incus in the sandbox. Install it there with
 `sudo apt install incus ovmf qemu-utils qemu-system-modules-spice`: QEMU merely recommends the last three, the VM
 firmware, disk tools and display module, and Incus can't start a VM without them, so an install that skips

@@ -74,6 +74,11 @@ check "Updated in the last two days" "${fix}t3-sandbox update" \
 # shellcheck disable=SC2016 # expanded in the sandbox
 check "KVM and vsock work for T3's agents" "${fix}t3-sandbox up" \
   as_service 'id -nG | grep -qw kvm && for d in kvm vsock vhost-vsock; do [ -c /dev/$d ] && exec 3<>/dev/$d || exit 1; done'
+# shellcheck source=host/render-nodes.sh
+source "$(dirname "$0")/render-nodes.sh"
+if ((${#render_nodes[@]})); then
+  check "GPU render nodes work for T3's agents" "${fix}t3-sandbox up" render_nodes_work "$name"
+fi
 # Retries because the service polls: a sandbox that just started waits up to
 # 30 seconds. WHO and WHAT are the first and sixth columns.
 # shellcheck disable=SC2329 # run by check
