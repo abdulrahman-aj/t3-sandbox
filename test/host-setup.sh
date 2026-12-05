@@ -223,6 +223,14 @@ fi
 
 fail() { echo "FAIL $*" >&2; exit 1; }
 
+echo "== worker choice"
+worker() { in_vm env T3_SANDBOX_NAME=test-sandbox "$@" </dev/null; }
+[[ $(worker t3-sandbox worker) == no ]] || fail "an instance without a worker setting opted in"
+worker t3-sandbox worker yes
+[[ $(worker T3_SANDBOX_WORKER=no t3-sandbox worker) == yes ]] || fail "worker didn't persist the Incus override"
+worker t3-sandbox worker reset
+[[ $(worker t3-sandbox worker) == no ]] || fail "worker reset didn't restore the default"
+
 echo "== update checks"
 # What the trays show (t3-sandbox _status) and doctor's info lines, for an
 # installed version given as $2, with the cache in $1. A proxy that refuses

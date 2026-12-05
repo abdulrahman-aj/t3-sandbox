@@ -3,9 +3,12 @@
 # Idempotent: re-running refreshes the token and agent-config links.
 set -euo pipefail
 
-usage='usage: connect.sh NAME [AGENT_CONFIG]'
+usage='usage: connect.sh NAME [AGENT_CONFIG [WORKER]]'
 name=${1:?$usage}
 agent_config=${2:-}
+# shellcheck source=host/worker.sh
+source "$(dirname "$0")/worker.sh"
+tags=$(worker_tags "$name" "${3:-}")
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 
 # Checked before any login, so a missing identity fails here instead of giving the
@@ -23,17 +26,14 @@ git_email=$(git config user.email || true)
 # is already logged in takes one more login. --reset makes this the device's
 # whole configuration, so settings from an older run can't make it fail.
 tag=tag:t3-sandbox
-# jq inside, where it's installed; the host may not have it.
-# shellcheck disable=SC2016 # expanded by the sandbox's shell
-ts_jq() { incus exec "$name" -- sh -c 'tailscale status --json | jq "$@"' sh "$@"; }
 # shellcheck disable=SC2016 # a jq variable
-tagged() { ts_jq -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&1; }
+tagged() { ts_jq "$name" -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&1; }
 # The policy's test names the user's login, which only an untagged device
 # still shows.
-login=$(ts_jq -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
+login=$(ts_jq "$name" -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
 show_policy() { bash "$(dirname "$0")/tailnet-policy.sh" "$login" >&2; }
-up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tag" --ssh)
-if ! tagged && ts_jq -e '.BackendState == "Running"' >/dev/null 2>&1; then
+up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tags" --ssh)
+if ! tagged && ts_jq "$name" -e '.BackendState == "Running"' >/dev/null 2>&1; then
   up+=(--force-reauth)
 fi
 # Shown as it runs, for the login link, and kept so a failure names its fix:
@@ -42,14 +42,14 @@ out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 if ! incus exec "$name" -- "${up[@]}" 2>&1 | tee "$out"; then
   if grep -Eqi 'tags.*(invalid|not permitted)' "$out"; then
-    echo "Your tailnet policy doesn't let $name use $tag yet." >&2
+    echo "Your tailnet policy doesn't let $name request $tags yet." >&2
     show_policy
   fi
   exit 1
 fi
-if ! tagged; then
-  echo "$name isn't tagged $tag yet." >&2
-  show_policy
+if ! tags_match "$name" "$tags" >/dev/null; then
+  echo "$name's Tailscale tags do not match the expected set ($tags). $tag_fix" >&2
+  tagged || show_policy
   exit 1
 fi
 # Tagged isn't enough without the policy's other parts; a smoke check, since
@@ -86,7 +86,7 @@ as_agent 't3 up --no-lan --no-connect --yes'
 # Also takes the desktop off 443, where older versions served it, or stops up.
 as_agent 'bash /usr/local/share/t3-sandbox/serve-t3.sh'
 
-dns=$(ts_jq -r .Self.DNSName)
+dns=$(ts_jq "$name" -r .Self.DNSName)
 status=0
 bash "$(dirname "$0")/t3-ready.sh" "$name" "https://${dns%.}/" up || status=$?
 if ((status == 1)); then

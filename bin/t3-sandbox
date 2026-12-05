@@ -30,7 +30,7 @@ if [[ -n $config && -f $config ]]; then
         echo "t3-sandbox: line $n of $config: $key is no longer needed; delete it" >&2
         continue ;;
     esac
-    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|MEMORY|CPUS|CPU_PRIORITY|STAY_AWAKE|AGENTS)$ ]]; then
+    if [[ $line != *=* || ! $key =~ ^T3_SANDBOX_(NAME|IMAGE|POOL_SIZE|AGENT_CONFIG|MEMORY|CPUS|CPU_PRIORITY|STAY_AWAKE|AGENTS|WORKER)$ ]]; then
       echo "t3-sandbox: ignored line $n of $config: not a known NAME=value setting" >&2
       continue
     fi
@@ -71,6 +71,7 @@ Usage: t3-sandbox COMMAND [ARG]
   snapshot [SNAP] Snapshot the sandbox
   restore [SNAP]  List snapshots, or roll back to one
   limits [K=V...] Show or change memory, CPU and priority limits, live
+  worker [CHOICE] Show or change whether the sandbox accepts heavy jobs
   destroy         Delete the sandbox and its snapshots (asks first)
   migrate-storage Cap storage an older version left uncapped (asks first)
   uninstall       Destroy the sandbox, then remove Incus from this host
@@ -80,14 +81,15 @@ Settings, in the environment or ~/.config/t3-sandbox/config (see the README):
 T3_SANDBOX_NAME (default: $name), T3_SANDBOX_POOL_SIZE, T3_SANDBOX_IMAGE,
 T3_SANDBOX_AGENT_CONFIG, T3_SANDBOX_MEMORY (16GiB, or less on a smaller host),
 T3_SANDBOX_CPUS (all), T3_SANDBOX_CPU_PRIORITY (low),
-T3_SANDBOX_STAY_AWAKE (0 lets the host sleep when idle),
+T3_SANDBOX_STAY_AWAKE (0 lets the host sleep when idle), T3_SANDBOX_WORKER (yes or no),
 T3_SANDBOX_AGENTS (default: $agents).
-On first creation in a terminal, up asks for any unset memory and CPU limits.
+On first creation in a terminal, up asks about unset memory, CPU and worker settings.
 Use up --no-prompt to skip those questions.
 Tailnet policy controls SSH into sandboxes and whether they can link to one another
 (host/tailnet-policy.md).
 
 Limits: t3-sandbox limits [reset] [memory=SIZE] [cpus=N|all] [priority=low|normal]
+Worker: t3-sandbox worker [yes|no|reset]
 USAGE
 }
 
@@ -123,6 +125,9 @@ case $cmd in
     bash "$root/host/stay-awake.sh" check "${T3_SANDBOX_STAY_AWAKE:-}"
     limits=(bash "$root/host/limits.sh" "$name" "${settings[@]}")
     "${limits[@]}" check
+    # shellcheck source=host/worker.sh
+    source "$root/host/worker.sh"
+    worker_value "${T3_SANDBOX_WORKER:-no}" T3_SANDBOX_WORKER >/dev/null
     # Agents run VMs (host tests, QEMU) in every sandbox, so there's no
     # sandbox without KVM; host/create.sh passes it in.
     if [[ ! -c /dev/kvm ]]; then
@@ -142,6 +147,7 @@ case $cmd in
       ask=()
       [[ -v T3_SANDBOX_MEMORY ]] || ask+=(memory)
       [[ -v T3_SANDBOX_CPUS ]] || ask+=(cpus)
+      [[ -v T3_SANDBOX_WORKER ]] || ask+=(worker)
       if ((${#ask[@]})) &&
         ! { command -v incus >/dev/null && as_incus incus info "$name" </dev/null >/dev/null 2>&1; }; then
         # Keep the questions on the terminal while capturing the answers.
@@ -156,7 +162,7 @@ case $cmd in
     as_incus bash "$root/host/create.sh" "$name" "$image" "${settings[@]}" "$agents" "${overrides[@]}"
     as_incus bash "$root/host/stay-awake.sh" set "$name" "${T3_SANDBOX_STAY_AWAKE:-}"
     # An argument, not the environment, which sudo resets in as_incus.
-    as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}"
+    as_incus bash "$root/host/connect.sh" "$name" "${T3_SANDBOX_AGENT_CONFIG:-}" "${T3_SANDBOX_WORKER:-}"
     as_incus bash "$root/host/sign-ins.sh" "$name" "$agents" up "$PATH"
     as_incus "${pair[@]}"
     pair_next_steps
@@ -185,6 +191,17 @@ case $cmd in
   snapshot) incus snapshot create "$name" "$@" </dev/null ;;
   restore) if (($#)); then incus snapshot restore "$name" "$1"; else incus snapshot list "$name"; fi ;;
   limits) bash "$root/host/limits.sh" "$name" "${settings[@]}" cli "$@" ;;
+  worker)
+    # shellcheck source=host/worker.sh
+    source "$root/host/worker.sh"
+    case "${1-}:$#" in
+      :0) effective_worker "$name" "${T3_SANDBOX_WORKER:-}" ;;
+      yes:1 | no:1) incus config set "$name" "user.t3-sandbox.worker=$1" </dev/null ;;
+      reset:1) incus config unset "$name" user.t3-sandbox.worker </dev/null ;;
+      *) echo 'usage: t3-sandbox worker [yes|no|reset]' >&2; exit 2 ;;
+    esac
+    if (($#)); then echo "Run t3-sandbox up to apply the worker tags."; fi
+    ;;
   destroy) bash "$root/host/destroy.sh" "$name" ;;
   migrate-storage) bash "$root/host/migrate-storage.sh" "$name" "$pool_size" ;;
   uninstall)

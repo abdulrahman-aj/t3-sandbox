@@ -87,6 +87,12 @@ case ${1-} in
       case $key in
         memory) question="Memory limit [$default_memory]" ;;
         cpus) question="CPUs [all $host_cpus]" ;;
+        worker)
+          # shellcheck source=host/worker.sh
+          source "$(dirname "$0")/worker.sh"
+          prompt_worker
+          continue
+          ;;
         *) die "cannot prompt for '$key'" ;;
       esac
       while IFS= read -r -p "$question: " value && [[ -n $value ]]; do

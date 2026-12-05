@@ -29,8 +29,27 @@ case "$1 $2" in
       if [[ $entry == *=* ]]; then printf '%s\n' "${entry#*=}" >"$T3_TEST_INCUS_STATE/config/${entry%%=*}"; fi
     done
     ;;
+  'config unset') rm -f "$T3_TEST_INCUS_STATE/config/$4" ;;
   'config get') if [[ -f $T3_TEST_INCUS_STATE/config/$4 ]]; then cat "$T3_TEST_INCUS_STATE/config/$4"; fi ;;
+  'exec test-sandbox')
+    case $4 in
+      sh)
+        status=$(jq -cn --arg tags "$(cat "$T3_TEST_INCUS_STATE/tags")" \
+          '{BackendState:"Running",Self:{DNSName:"test.example.ts.net.",Tags:($tags | split(","))}}')
+        jq "${@:8}" <<<"$status"
+        ;;
+      tailscale)
+        # A keyed device's advertised tags can differ from the tags in its netmap.
+        for arg in "${@:6}"; do
+          case $arg in
+            --advertise-tags=*) printf '%s' "${arg#*=}" >"$T3_TEST_INCUS_STATE/requested-tags" ;;
+            --force-reauth) exit 1 ;;
+          esac
+        done
+        ;;
+    esac
+    ;;
   'network create' | 'network set' | 'profile show' | 'profile get' | 'profile edit') ;;
-  'config device' | 'start test-sandbox' | 'exec test-sandbox' | 'exec --force-interactive' | 'file push') ;;
+  'config device' | 'start test-sandbox' | 'exec --force-interactive' | 'file push') ;;
   *) echo "Unexpected fake Incus request: $*" >&2; exit 2 ;;
 esac
