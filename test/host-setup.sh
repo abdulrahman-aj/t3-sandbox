@@ -265,10 +265,13 @@ vms_work() {
 }
 as_agent() { in_vm incus exec test-sandbox -- su - agent -c "$1"; }
 as_agent_service() { as_agent "systemd-run --user --wait --pipe --quiet sh -c $(printf %q "$1")"; }
-restart_sandbox() {
-  in_vm incus restart test-sandbox
+wait_for_sandbox() {
   in_vm timeout 120 sh -c 'until incus exec test-sandbox -- test -S /run/systemd/private; do sleep 1; done'
   in_vm incus exec test-sandbox -- timeout 300 systemctl is-system-running --wait || true
+}
+restart_sandbox() {
+  in_vm incus restart test-sandbox
+  wait_for_sandbox
 }
 vms_work as_agent_service
 # An agent older than doctor expects, under the "latest" that mise.toml asks
@@ -280,6 +283,16 @@ if ! as_agent 'mise uninstall --all opencode && mise use -g opencode@1.19.6 &&
   as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' >/dev/null; then
   fail "couldn't set up an OpenCode that doctor's check fails on"
 fi
+# This host VM has no GPU. Give Incus character devices that exercise the
+# same pass-through and access rules. Restrict one to render, as udev can
+# after boot, and let up discover the other one.
+in_vm mkdir -p /dev/dri
+in_vm mknod /dev/dri/renderD190 c 1 3
+in_vm mknod /dev/dri/renderD191 c 1 5
+in_vm mknod /dev/dri/card199 c 1 7
+render_gid=$(in_vm incus exec test-sandbox -- getent group render | cut -d: -f3)
+in_vm incus config device add test-sandbox vms-renderD190 unix-char \
+  source=/dev/dri/renderD190 path=/dev/dri/renderD190 mode=0660 gid="$render_gid" required=false
 # A sandbox from before VMs were always on: agent isn't in the kvm group, and
 # after a boot the devices are 0660 group kvm, so T3's agents can't use them.
 # up repairs that without a restart of the sandbox.
@@ -288,6 +301,10 @@ restart_sandbox
 if as_agent_service 'exec 3<>/dev/kvm' 2>/dev/null; then fail "T3's agents opened /dev/kvm without the kvm group"; fi
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 vms_work as_agent_service
+as_agent_service 'exec 3<>/dev/dri/renderD190 4<>/dev/dri/renderD191; test ! -e /dev/dri/card199'
+if in_vm incus exec test-sandbox -- runuser -u nobody -- sh -c 'exec 3<>/dev/dri/renderD190' 2>/dev/null; then
+  fail "up changed access to the custom render device"
+fi
 as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' || fail "up didn't update an outdated OpenCode"
 # An upgrade interrupted after it added the group, or a sandbox that had
 # T3_SANDBOX_VMS=1 and never restarted: agent is in the kvm group, but its
@@ -297,6 +314,7 @@ in_vm incus exec test-sandbox -- gpasswd -d agent kvm >/dev/null
 in_vm incus exec test-sandbox -- sh -c 'systemctl restart "user@$(id -u agent).service"'
 in_vm incus exec test-sandbox -- usermod -aG kvm agent
 if as_agent_service 'exec 3<>/dev/kvm' 2>/dev/null; then fail "a user manager without the kvm group opened /dev/kvm"; fi
+in_vm mknod /dev/dri/renderD192 c 1 5
 in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
 vms_work as_agent_service
 # T3 and its agents know they're in a sandbox.
@@ -307,9 +325,15 @@ as_agent 'pid=$(systemctl --user show -p MainPID --value t3code.service) && tr "
   fail "T3's process lacks T3_SANDBOX"
 # Booting resets the devices' modes and owners. Checked from a login and from
 # the agent's user manager, which T3 and its agents run under.
-restart_sandbox
+# Remove the fake node while stopped because it shares /dev/zero's device
+# number, and hot-unplug would also revoke access to /dev/zero.
+in_vm incus stop test-sandbox
+in_vm rm /dev/dri/renderD191
+in_vm incus start test-sandbox
+wait_for_sandbox
 vms_work as_agent
 vms_work as_agent_service
+as_agent_service 'exec 3<>/dev/dri/renderD190 4<>/dev/dri/renderD192; test ! -e /dev/dri/renderD191'
 # The sandbox reaches the internet through its bridge's DNS, but not the
 # host (through its bridge or its LAN address), the LAN (the VM's router) or
 # another sandbox. Each target must be reachable from elsewhere, or a pass
