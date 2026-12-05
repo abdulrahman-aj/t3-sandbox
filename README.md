@@ -84,8 +84,9 @@ policy, usually YOUR_LOGIN in the policy guide. The tailnet needs MagicDNS and H
 
 Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for what needs you:
 
-1. On first creation, choose memory and CPU limits for any settings you left unset. Press Enter to use the
-   displayed default. The Windows installer uses `up --no-prompt` to skip these questions.
+1. On first creation, choose memory and CPU limits and whether to accept heavy jobs from your other machines for
+   any settings you left unset. Press Enter to use the displayed default. The Windows installer uses
+   `up --no-prompt` to skip these questions.
 2. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
    run `t3-sandbox up` again, since Incus can't start until then.
 3. A Tailscale login link for the sandbox's own device, tagged `tag:t3-sandbox` so it can't reach your other
@@ -162,6 +163,7 @@ T3_SANDBOX_AGENT_CONFIG=you/agent-config
 | `T3_SANDBOX_CPUS` | `all` | How many of the host's CPUs the sandbox may use |
 | `T3_SANDBOX_CPU_PRIORITY` | `low` | `low` lets the host's own programs take the CPU first; `normal` shares it evenly |
 | `T3_SANDBOX_STAY_AWAKE` | `1` | `0` lets the host sleep when idle while the sandbox runs (see [Staying awake](#staying-awake)) |
+| `T3_SANDBOX_WORKER` | `no` without a prompt | `yes` opts in to heavy jobs from your other machines (see [Heavy jobs](#heavy-jobs)) |
 | `T3_SANDBOX_AGENTS` | `claude,codex,agy,opencode` | The agent CLIs that `up` installs and `doctor` reports on. `up` removes the ones you leave out and turns their T3 providers off, and turns on the providers of the ones you list, OpenCode's and Antigravity's included, which T3 leaves off |
 
 `T3_SANDBOX_VMS` is gone: every sandbox gets KVM now (see [VMs in the sandbox](#vms-in-the-sandbox)). A config that
@@ -207,6 +209,7 @@ stopped.
 | `t3-sandbox restore` | List snapshots, including the daily ones |
 | `t3-sandbox restore name` | Roll the whole sandbox back |
 | `t3-sandbox limits` | Show the memory, CPU and priority limits and what the sandbox uses now, or change them (see [Limits](#limits)) |
+| `t3-sandbox worker [yes|no|reset]` | Show or change whether the sandbox accepts heavy jobs (see [Heavy jobs](#heavy-jobs)) |
 | `t3-sandbox destroy` | Delete the sandbox and its snapshots, logging its tailnet device out first |
 | `t3-sandbox uninstall` | Destroy the sandbox, then remove Incus and its data from the host |
 
@@ -332,6 +335,25 @@ sets the weight to 1.
 
 On Windows, WSL's VM has its own memory ceiling in `.wslconfig`, which setup sets to the larger of half the RAM
 and the RAM minus 8 GiB. CPU priority ranks processes only inside WSL's VM, so for a game, lower `cpus` instead.
+
+### Heavy jobs
+
+A sandbox that accepts heavy jobs carries a second Tailscale tag, `tag:t3-sandbox-worker`. t3-sandbox only sets
+the tag. Your own tools pick workers by it: for example, a build wrapper on a laptop can send builds and VMs to a
+worker sandbox on a desktop.
+
+When the first interactive `up` asks whether to accept heavy jobs from your other machines, the default
+is No on portable hosts and Yes elsewhere. Without a terminal or with `up --no-prompt`, an unset
+`T3_SANDBOX_WORKER` defaults to `no`.
+
+Before opting in, add `"tag:t3-sandbox-worker": ["YOUR_LOGIN"]` to `tagOwners` in your
+[tailnet policy](host/tailnet-policy.md). The sandbox keeps `tag:t3-sandbox`, so it uses the existing grants.
+
+The first answer is saved on the sandbox and overrides the `T3_SANDBOX_WORKER` environment or config setting.
+Use `t3-sandbox worker yes` or `t3-sandbox worker no` to change the override, or `t3-sandbox worker reset`
+to use the setting again. Run `t3-sandbox up` to request the resulting tags. If the tags still differ,
+edit the device's tags in the Tailscale admin console without reauthenticating. `t3-sandbox doctor` checks
+whether the device has the expected tags.
 
 ## What's inside
 

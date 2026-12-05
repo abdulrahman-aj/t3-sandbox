@@ -12,11 +12,17 @@ whose source is a real invited member's email. Keep any existing mesh grant and 
 
 1. Define the tag. Add or merge into `tagOwners`.
 
-       "tagOwners": {"tag:t3-sandbox": ["YOUR_LOGIN"]},
+       "tagOwners": {"tag:t3-sandbox": ["YOUR_LOGIN"], "tag:t3-sandbox-worker": ["YOUR_LOGIN"]},
 
    Anyone who can assign this tag is trusted with full access to your sandboxes. This includes your login and
    tailnet Owners, Admins and Network admins, who can also edit the policy. Tailscale status shows tagged devices
    as `tagged-devices`, without the identity of the person who tagged them.
+
+   Add `tag:t3-sandbox-worker` to `tagOwners` before any sandbox opts in to heavy jobs from your other machines.
+   Tailscale requires the login to own the tag before the sandbox can advertise it. Opt in at the first
+   interactive `up` prompt or set `T3_SANDBOX_WORKER=yes`. A worker keeps `tag:t3-sandbox`, so the grants
+   below already cover it. If `up` reports a mismatch on an existing device, edit its tags in the Tailscale
+   admin console. This needs no reauthentication.
 
 2. Give your own devices access to T3 on 443, the desktop on 8443 and Tailscale SSH on 22. To share a service,
    list more logins in the rules for its port. Each login you add to the T3 rule can redeem a pairing code if

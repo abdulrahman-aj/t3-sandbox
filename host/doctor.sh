@@ -6,6 +6,8 @@ set -uo pipefail # no -e: a failed check must not hide the ones after it
 name=${1:?usage: doctor.sh NAME AGENTS VERSION}
 agents=${2:?usage: doctor.sh NAME AGENTS VERSION}
 version=${3:?usage: doctor.sh NAME AGENTS VERSION}
+# shellcheck source=host/worker.sh
+source "$(dirname "$0")/worker.sh"
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 # Under the agent's user manager, as T3 and its agents run: unlike a fresh
 # login, it keeps the groups it started with.
@@ -39,8 +41,12 @@ echo "ok    $name is running"
 
 check "Tailscale is connected" "${fix}t3-sandbox up" \
   as_agent 'tailscale status --json | jq -e ".BackendState == \"Running\""'
-check "Tailscale device is tagged tag:t3-sandbox" "${fix}t3-sandbox up" \
-  as_agent 'tailscale status --json | jq -e ".Self.Tags // [] | index(\"tag:t3-sandbox\")"'
+if tags=$(worker_tags "$name" "${T3_SANDBOX_WORKER:-}"); then
+  check "Tailscale tags match the worker setting ($tags)" "$tag_fix" tags_match "$name" "$tags"
+else
+  echo "FAIL  Couldn't determine the expected Tailscale tags"
+  failed=1
+fi
 # Run where the outbound probes start. Print allowed mesh reachability
 # separately so it doesn't obscure a failed isolation check.
 out=$(as_agent 'bash /usr/local/share/t3-sandbox/isolated.sh' 2>&1)
