@@ -85,7 +85,8 @@ policy, usually YOUR_LOGIN in the policy guide. The tailnet needs MagicDNS and H
 Run `t3-sandbox up` in a terminal. It takes about 15 minutes and stops only for what needs you:
 
 1. On first creation, choose memory and CPU limits and whether to accept heavy jobs from your other machines for
-   any settings you left unset. Press Enter to use the displayed default. The Windows installer uses `up --no-prompt` to skip these questions.
+   any settings you left unset. Press Enter to use the displayed default. The Windows installer uses
+   `up --no-prompt` to skip these questions.
 2. Your sudo password, to install Incus. On Arch that's a full `pacman -Syu`; if it brings a new kernel, reboot and
    run `t3-sandbox up` again, since Incus can't start until then.
 3. A Tailscale login link for the sandbox's own device, tagged `tag:t3-sandbox` so it can't reach your other
@@ -336,6 +337,10 @@ On Windows, WSL's VM has its own memory ceiling in `.wslconfig`, which setup set
 and the RAM minus 8 GiB. CPU priority ranks processes only inside WSL's VM, so for a game, lower `cpus` instead.
 
 ### Heavy jobs
+
+A sandbox that accepts heavy jobs carries a second Tailscale tag, `tag:t3-sandbox-worker`. t3-sandbox only sets
+the tag. Your own tools pick workers by it: for example, a build wrapper on a laptop can send builds and VMs to a
+worker sandbox on a desktop.
 
 When the first interactive `up` asks whether to accept heavy jobs from your other machines, the default
 is No on portable hosts and Yes elsewhere. Without a terminal or with `up --no-prompt`, an unset
