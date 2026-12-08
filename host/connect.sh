@@ -27,10 +27,10 @@ git_email=$(git config user.email || true)
 tag=tag:t3-sandbox
 # shellcheck disable=SC2016 # a jq variable
 tagged() { ts_jq "$name" -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&1; }
-# A starting daemon reports NoState or Starting with no device info until it
-# reaches the control server. Wait for that rather than read the missing tags
-# as a change, and never force a login on a timeout.
-backend() { ts_jq "$name" -r '"\(.BackendState) \(.Self != null)"' 2>/dev/null || true; }
+# A starting daemon reports NoState or Starting, outside the network map and
+# with no tags, until it reaches the control server. Wait for that rather than
+# read the missing tags as a change, and never force a login on a timeout.
+backend() { ts_jq "$name" -r '"\(.BackendState) \(.Self.InNetworkMap // false)"' 2>/dev/null || true; }
 state=$(backend)
 for _ in {1..30}; do
   [[ $state == 'NoState false' || $state == 'Starting false' ]] || break

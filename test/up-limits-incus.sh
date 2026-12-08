@@ -40,15 +40,16 @@ case "$1 $2" in
       sh)
         state=Running
         if [[ -f $T3_TEST_INCUS_STATE/backend-state ]]; then state=$(<"$T3_TEST_INCUS_STATE/backend-state"); fi
-        # A restarting daemon has no device info until it reconnects, after
+        # A restarting daemon is outside the network map until it reconnects, after
         # the number of one-second waits in restart-waits.
         if [[ -f $T3_TEST_INCUS_STATE/restart-waits ]] &&
           (($(<"$T3_TEST_INCUS_STATE/slept") < $(<"$T3_TEST_INCUS_STATE/restart-waits"))); then
           state=NoState
         fi
         status=$(jq -cn --arg tags "$(<"$T3_TEST_INCUS_STATE/tags")" --arg state "$state" \
-          '{BackendState:$state,Self:(if $state == "NoState" then null
-            else {DNSName:"test.example.ts.net.",Tags:($tags | split(","))} end)}')
+          '{BackendState:$state,Self:(if $state == "NoState"
+            then {DNSName:"test.example.ts.net.",InNetworkMap:false,Tags:null}
+            else {DNSName:"test.example.ts.net.",InNetworkMap:true,Tags:($tags | split(","))} end)}')
         jq "${@:8}" <<<"$status"
         ;;
       tailscale)

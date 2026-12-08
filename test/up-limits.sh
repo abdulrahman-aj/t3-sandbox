@@ -155,7 +155,7 @@ restart 1000
 if out=$(run </dev/null 2>&1); then fail "up went on although the daemon never reconnected"; fi
 ! reauthed || fail "up asked for a login when the daemon never reconnected"
 rm "$T3_TEST_INCUS_STATE/restart-waits"
-# A keyed device can wait in Starting with its tags known; those decide.
+# A keyed device can wait in Starting inside the network map; its tags decide.
 printf Starting >"$T3_TEST_INCUS_STATE/backend-state"
 printf 0 >"$T3_TEST_INCUS_STATE/slept"
 out=$(run </dev/null) || fail "up with a starting device failed: $out"
