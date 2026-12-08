@@ -27,15 +27,20 @@ git_email=$(git config user.email || true)
 tag=tag:t3-sandbox
 # shellcheck disable=SC2016 # a jq variable
 tagged() { ts_jq "$name" -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&1; }
-# A restarting daemon reports NoState or Starting before its tags arrive, so
-# wait for those to pass rather than read the missing tags as a change.
-backend_state() { ts_jq "$name" -r .BackendState 2>/dev/null || true; }
-state=$(backend_state)
+# A starting daemon reports NoState or Starting with no device info until it
+# reaches the control server. Wait for that rather than read the missing tags
+# as a change, and never force a login on a timeout.
+backend() { ts_jq "$name" -r '"\(.BackendState) \(.Self != null)"' 2>/dev/null || true; }
+state=$(backend)
 for _ in {1..30}; do
-  [[ $state == NoState || $state == Starting ]] || break
+  [[ $state == 'NoState false' || $state == 'Starting false' ]] || break
   sleep 1
-  state=$(backend_state)
+  state=$(backend)
 done
+if [[ $state == 'NoState false' || $state == 'Starting false' ]]; then
+  echo "Tailscale in $name didn't reach the control server. Run t3-sandbox up again." >&2
+  exit 1
+fi
 # The policy's test names the user's login, which only an untagged device
 # still shows.
 login=$(ts_jq "$name" -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
@@ -47,7 +52,7 @@ up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$
 # sandbox off the tailnet. A device left in that state reports NeedsLogin, and
 # the same flag recovers it. A new device has no tags, so it logs in this way
 # too, which only prints its first login link.
-if [[ $state == NeedsLogin ]] || ! tags_match "$name" "$tags" >/dev/null 2>&1; then
+if [[ $state == 'NeedsLogin '* ]] || ! tags_match "$name" "$tags" >/dev/null 2>&1; then
   up+=(--force-reauth)
 fi
 # Shown as it runs, for the login link, and kept so a failure names its fix:

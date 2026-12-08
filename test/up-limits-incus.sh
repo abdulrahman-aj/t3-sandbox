@@ -40,9 +40,10 @@ case "$1 $2" in
       sh)
         state=Running
         if [[ -f $T3_TEST_INCUS_STATE/backend-state ]]; then state=$(<"$T3_TEST_INCUS_STATE/backend-state"); fi
-        # A restarting daemon has no netmap, so no tags, until it reconnects.
-        if [[ -f $T3_TEST_INCUS_STATE/restarting-until ]] &&
-          ((EPOCHSECONDS < $(<"$T3_TEST_INCUS_STATE/restarting-until"))); then
+        # A restarting daemon has no device info until it reconnects, after
+        # the number of one-second waits in restart-waits.
+        if [[ -f $T3_TEST_INCUS_STATE/restart-waits ]] &&
+          (($(<"$T3_TEST_INCUS_STATE/slept") < $(<"$T3_TEST_INCUS_STATE/restart-waits"))); then
           state=NoState
         fi
         status=$(jq -cn --arg tags "$(<"$T3_TEST_INCUS_STATE/tags")" --arg state "$state" \

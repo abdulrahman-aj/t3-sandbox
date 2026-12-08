@@ -51,7 +51,7 @@ else
 fi
 EOF
 chmod +x "$fake_bin/cat"
-for tool in awk bash cut dirname install readlink rm sed sleep uname git jq sh mktemp tee grep; do
+for tool in awk bash cut dirname install readlink rm sed uname git jq sh mktemp tee grep; do
   ln -s "$(command -v "$tool")" "$fake_bin/$tool"
 done
 export PATH=$fake_bin:$PATH
@@ -141,10 +141,27 @@ out=$(run </dev/null) || fail "up with matching tags failed: $out"
 ! reauthed || fail "up asked for a login although the tags already matched"
 
 # A restarting daemon's missing tags aren't a change.
-printf %s $((EPOCHSECONDS + 2)) >"$T3_TEST_INCUS_STATE/restarting-until"
+# A fake clock: each wait counts, so setup time can't end the restart early.
+cat >"$fake_bin/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+printf %s $(($(<"$T3_TEST_INCUS_STATE/slept") + 1)) >"$T3_TEST_INCUS_STATE/slept"
+SLEEP
+chmod +x "$fake_bin/sleep"
+restart() { printf 0 >"$T3_TEST_INCUS_STATE/slept"; printf %s "$1" >"$T3_TEST_INCUS_STATE/restart-waits"; }
+restart 2
 out=$(run </dev/null) || fail "up after a daemon restart failed: $out"
 ! reauthed || fail "up asked for a login while the daemon was restarting"
-rm "$T3_TEST_INCUS_STATE/restarting-until"
+restart 1000
+if out=$(run </dev/null 2>&1); then fail "up went on although the daemon never reconnected"; fi
+! reauthed || fail "up asked for a login when the daemon never reconnected"
+rm "$T3_TEST_INCUS_STATE/restart-waits"
+# A keyed device can wait in Starting with its tags known; those decide.
+printf Starting >"$T3_TEST_INCUS_STATE/backend-state"
+printf 0 >"$T3_TEST_INCUS_STATE/slept"
+out=$(run </dev/null) || fail "up with a starting device failed: $out"
+! reauthed || fail "up asked for a login for a starting device with matching tags"
+[[ $(<"$T3_TEST_INCUS_STATE/slept") == 0 ]] || fail "up waited although the tags were known"
+rm "$T3_TEST_INCUS_STATE/backend-state"
 
 # Retagging a logged-in device needs a login, or Tailscale expires its key.
 worker_cmd reset >/dev/null
