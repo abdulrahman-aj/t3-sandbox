@@ -129,7 +129,14 @@ out=$(run </dev/null) || fail "worker override didn't beat config: $out"
 requested_set "$base,$worker" || fail "worker override didn't affect advertised tags"
 
 reauthed() { [[ -e $T3_TEST_INCUS_STATE/reauthed ]] && rm "$T3_TEST_INCUS_STATE/reauthed"; }
+# The tags the device ends up with, compared as a set.
+assigned_set() {
+  jq -en --arg actual "$(cat "$T3_TEST_INCUS_STATE/tags")" --arg expected "$1" \
+    '($actual | split(",") | sort) == ($expected | split(",") | sort)' >/dev/null
+}
 rm -f "$T3_TEST_INCUS_STATE/reauthed"
+# The same tags in another order still match.
+set_tags "$worker,$base"
 out=$(run </dev/null) || fail "up with matching tags failed: $out"
 ! reauthed || fail "up asked for a login although the tags already matched"
 
@@ -137,15 +144,21 @@ out=$(run </dev/null) || fail "up with matching tags failed: $out"
 worker_cmd reset >/dev/null
 out=$(run </dev/null) || fail "up didn't drop the worker tag: $out"
 reauthed || fail "dropping the worker tag didn't log in"
-requested_set "$base" || fail "dropping the worker tag requested the wrong tags"
+assigned_set "$base" || fail "dropping the worker tag left the wrong tags"
 
 out=$(T3_SANDBOX_WORKER=yes run </dev/null) || fail "up didn't add the worker tag: $out"
 reauthed || fail "adding the worker tag didn't log in"
-requested_set "$base,$worker" || fail "adding the worker tag requested the wrong tags"
+assigned_set "$base,$worker" || fail "adding the worker tag left the wrong tags"
+
+# The same holds while Tailscale is stopped.
+printf Stopped >"$T3_TEST_INCUS_STATE/backend-state"
+out=$(run </dev/null) || fail "up didn't retag a stopped device: $out"
+reauthed || fail "retagging a stopped device didn't log in"
+assigned_set "$base" || fail "retagging a stopped device left the wrong tags"
 
 # A device whose key expired after an earlier retag waits for a login.
 printf NeedsLogin >"$T3_TEST_INCUS_STATE/backend-state"
-out=$(T3_SANDBOX_WORKER=yes run </dev/null) || fail "up didn't recover a device waiting for a login: $out"
+out=$(run </dev/null) || fail "up didn't recover a device waiting for a login: $out"
 reauthed || fail "up didn't log in a device waiting for a login"
 
 # If the login still leaves the wrong tags, up names the fix.

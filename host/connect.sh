@@ -33,11 +33,13 @@ state=$(ts_jq "$name" -r .BackendState 2>/dev/null || true)
 login=$(ts_jq "$name" -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
 show_policy() { bash "$(dirname "$0")/tailnet-policy.sh" "$login" >&2; }
 up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tags" --ssh)
-# Changing a logged-in device's tags takes one more login. Without
-# --force-reauth, Tailscale expires the device's key and waits for a login
-# without printing a link, which takes the sandbox off the tailnet. A device
-# left in that state reports NeedsLogin, and the same flag recovers it.
-if [[ $state == NeedsLogin ]] || { [[ $state == Running ]] && ! tags_match "$name" "$tags" >/dev/null 2>&1; }; then
+# Changing a logged-in device's tags takes one more login, whether Tailscale
+# is running or stopped. Without --force-reauth, Tailscale expires the
+# device's key and waits for a login without printing a link, which takes the
+# sandbox off the tailnet. A device left in that state reports NeedsLogin, and
+# the same flag recovers it. A new device has no tags, so it logs in this way
+# too, which only prints its first login link.
+if [[ $state == NeedsLogin ]] || ! tags_match "$name" "$tags" >/dev/null 2>&1; then
   up+=(--force-reauth)
 fi
 # Shown as it runs, for the login link, and kept so a failure names its fix:
