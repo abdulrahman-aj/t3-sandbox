@@ -128,18 +128,69 @@ printf '%s\n' T3_SANDBOX_WORKER=no >"$XDG_CONFIG_HOME/t3-sandbox/config"
 out=$(run </dev/null) || fail "worker override didn't beat config: $out"
 requested_set "$base,$worker" || fail "worker override didn't affect advertised tags"
 
-worker_cmd reset >/dev/null
-if out=$(run </dev/null 2>&1); then fail "up accepted a stale worker tag"; fi
-requested_set "$base" || fail "up requested the stale worker tag"
-[[ $out == *'Tailscale admin console'* ]] || fail "worker removal lacked a fix"
-set_tags "$base"
-out=$(run </dev/null) || fail "up didn't recover after worker tag removal: $out"
-
-if out=$(T3_SANDBOX_WORKER=yes run </dev/null 2>&1); then fail "up accepted a missing worker tag"; fi
-requested_set "$base,$worker" || fail "up didn't request the worker tag"
-[[ $out == *'Tailscale admin console'* ]] || fail "worker addition lacked a fix"
+reauthed() { [[ -e $T3_TEST_INCUS_STATE/reauthed ]] && rm "$T3_TEST_INCUS_STATE/reauthed"; }
+# The tags the device ends up with, compared as a set.
+assigned_set() {
+  jq -en --arg actual "$(cat "$T3_TEST_INCUS_STATE/tags")" --arg expected "$1" \
+    '($actual | split(",") | sort) == ($expected | split(",") | sort)' >/dev/null
+}
+rm -f "$T3_TEST_INCUS_STATE/reauthed"
+# The same tags in another order still match.
 set_tags "$worker,$base"
-out=$(T3_SANDBOX_WORKER=yes run </dev/null) || fail "up didn't recover after worker tag addition: $out"
+out=$(run </dev/null) || fail "up with matching tags failed: $out"
+! reauthed || fail "up asked for a login although the tags already matched"
+
+# A restarting daemon's missing tags aren't a change.
+# A fake clock: each wait counts, so setup time can't end the restart early.
+cat >"$fake_bin/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+printf %s $(($(<"$T3_TEST_INCUS_STATE/slept") + 1)) >"$T3_TEST_INCUS_STATE/slept"
+SLEEP
+chmod +x "$fake_bin/sleep"
+restart() { printf 0 >"$T3_TEST_INCUS_STATE/slept"; printf %s "$1" >"$T3_TEST_INCUS_STATE/restart-waits"; }
+restart 2
+out=$(run </dev/null) || fail "up after a daemon restart failed: $out"
+! reauthed || fail "up asked for a login while the daemon was restarting"
+restart 1000
+if out=$(run </dev/null 2>&1); then fail "up went on although the daemon never reconnected"; fi
+! reauthed || fail "up asked for a login when the daemon never reconnected"
+rm "$T3_TEST_INCUS_STATE/restart-waits"
+# A keyed device can wait in Starting inside the network map; its tags decide.
+printf Starting >"$T3_TEST_INCUS_STATE/backend-state"
+printf 0 >"$T3_TEST_INCUS_STATE/slept"
+out=$(run </dev/null) || fail "up with a starting device failed: $out"
+! reauthed || fail "up asked for a login for a starting device with matching tags"
+[[ $(<"$T3_TEST_INCUS_STATE/slept") == 0 ]] || fail "up waited although the tags were known"
+rm "$T3_TEST_INCUS_STATE/backend-state"
+
+# Retagging a logged-in device needs a login, or Tailscale expires its key.
+worker_cmd reset >/dev/null
+out=$(run </dev/null) || fail "up didn't drop the worker tag: $out"
+reauthed || fail "dropping the worker tag didn't log in"
+assigned_set "$base" || fail "dropping the worker tag left the wrong tags"
+
+out=$(T3_SANDBOX_WORKER=yes run </dev/null) || fail "up didn't add the worker tag: $out"
+reauthed || fail "adding the worker tag didn't log in"
+assigned_set "$base,$worker" || fail "adding the worker tag left the wrong tags"
+
+# The same holds while Tailscale is stopped.
+printf Stopped >"$T3_TEST_INCUS_STATE/backend-state"
+out=$(run </dev/null) || fail "up didn't retag a stopped device: $out"
+reauthed || fail "retagging a stopped device didn't log in"
+assigned_set "$base" || fail "retagging a stopped device left the wrong tags"
+
+# A device whose key expired after an earlier retag waits for a login.
+printf NeedsLogin >"$T3_TEST_INCUS_STATE/backend-state"
+out=$(run </dev/null) || fail "up didn't recover a device waiting for a login: $out"
+reauthed || fail "up didn't log in a device waiting for a login"
+
+# If the login still leaves the wrong tags, up names the fix.
+printf %s "$worker,$base" >"$T3_TEST_INCUS_STATE/login-tags"
+set_tags "$worker,$base"
+if out=$(run </dev/null 2>&1); then fail "up accepted tags that didn't match"; fi
+[[ $out == *'Tailscale admin console'* ]] || fail "a tag mismatch lacked a fix"
+rm "$T3_TEST_INCUS_STATE/login-tags"
+set_tags "$worker,$base"
 worker_cmd no >/dev/null
 [[ $(T3_SANDBOX_WORKER=yes worker_cmd) == no ]] || fail "worker command didn't save an override"
 echo up-limits-and-worker-ok

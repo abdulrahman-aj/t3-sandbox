@@ -22,18 +22,37 @@ git_email=$(git config user.email || true)
 # The agent user is the operator so T3 can publish itself over Tailscale Serve
 # HTTPS, which T3 requires for linking from other machines.
 # Tagged, so tailnet rules for the user's own devices don't cover it: an
-# untagged sandbox could SSH into its host as the user. Tagging a device that
-# is already logged in takes one more login. --reset makes this the device's
-# whole configuration, so settings from an older run can't make it fail.
+# untagged sandbox could SSH into its host as the user. --reset makes this the
+# device's whole configuration, so settings from an older run can't make it fail.
 tag=tag:t3-sandbox
 # shellcheck disable=SC2016 # a jq variable
 tagged() { ts_jq "$name" -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&1; }
+# A starting daemon reports NoState or Starting, outside the network map and
+# with no tags, until it reaches the control server. Wait for that rather than
+# read the missing tags as a change, and never force a login on a timeout.
+backend() { ts_jq "$name" -r '"\(.BackendState) \(.Self.InNetworkMap // false)"' 2>/dev/null || true; }
+state=$(backend)
+for _ in {1..30}; do
+  [[ $state == 'NoState false' || $state == 'Starting false' ]] || break
+  sleep 1
+  state=$(backend)
+done
+if [[ $state == 'NoState false' || $state == 'Starting false' ]]; then
+  echo "Tailscale in $name didn't reach the control server. Run t3-sandbox up again." >&2
+  exit 1
+fi
 # The policy's test names the user's login, which only an untagged device
 # still shows.
 login=$(ts_jq "$name" -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
 show_policy() { bash "$(dirname "$0")/tailnet-policy.sh" "$login" >&2; }
 up=(tailscale up --reset --hostname="$name" --operator=agent --advertise-tags="$tags" --ssh)
-if ! tagged && ts_jq "$name" -e '.BackendState == "Running"' >/dev/null 2>&1; then
+# Changing a logged-in device's tags takes one more login, whether Tailscale
+# is running or stopped. Without --force-reauth, Tailscale expires the
+# device's key and waits for a login without printing a link, which takes the
+# sandbox off the tailnet. A device left in that state reports NeedsLogin, and
+# the same flag recovers it. A new device has no tags, so it logs in this way
+# too, which only prints its first login link.
+if [[ $state == 'NeedsLogin '* ]] || ! tags_match "$name" "$tags" >/dev/null 2>&1; then
   up+=(--force-reauth)
 fi
 # Shown as it runs, for the login link, and kept so a failure names its fix:

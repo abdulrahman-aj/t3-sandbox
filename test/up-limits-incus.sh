@@ -38,18 +38,37 @@ case "$1 $2" in
         if [[ ${8-} == *--with-token* ]]; then cat >/dev/null; fi
         ;;
       sh)
-        status=$(jq -cn --arg tags "$(cat "$T3_TEST_INCUS_STATE/tags")" \
-          '{BackendState:"Running",Self:{DNSName:"test.example.ts.net.",Tags:($tags | split(","))}}')
+        state=Running
+        if [[ -f $T3_TEST_INCUS_STATE/backend-state ]]; then state=$(<"$T3_TEST_INCUS_STATE/backend-state"); fi
+        # A restarting daemon is outside the network map until it reconnects, after
+        # the number of one-second waits in restart-waits.
+        if [[ -f $T3_TEST_INCUS_STATE/restart-waits ]] &&
+          (($(<"$T3_TEST_INCUS_STATE/slept") < $(<"$T3_TEST_INCUS_STATE/restart-waits"))); then
+          state=NoState
+        fi
+        status=$(jq -cn --arg tags "$(<"$T3_TEST_INCUS_STATE/tags")" --arg state "$state" \
+          '{BackendState:$state,Self:(if $state == "NoState"
+            then {DNSName:"test.example.ts.net.",InNetworkMap:false,Tags:null}
+            else {DNSName:"test.example.ts.net.",InNetworkMap:true,Tags:($tags | split(","))} end)}')
         jq "${@:8}" <<<"$status"
         ;;
       tailscale)
-        # A keyed device's advertised tags can differ from the tags in its netmap.
+        # A plain up leaves a logged-in device's tags as they were; a login
+        # (--force-reauth, approved by the person) gives it the requested ones.
+        reauth=false
         for arg in "${@:6}"; do
           case $arg in
             --advertise-tags=*) printf '%s' "${arg#*=}" >"$T3_TEST_INCUS_STATE/requested-tags" ;;
-            --force-reauth) exit 1 ;;
+            --force-reauth) reauth=true ;;
           esac
         done
+        if $reauth; then
+          : >"$T3_TEST_INCUS_STATE/reauthed"
+          granted=$T3_TEST_INCUS_STATE/requested-tags
+          if [[ -f $T3_TEST_INCUS_STATE/login-tags ]]; then granted=$T3_TEST_INCUS_STATE/login-tags; fi
+          printf %s "$(<"$granted")" >"$T3_TEST_INCUS_STATE/tags"
+          rm -f "$T3_TEST_INCUS_STATE/backend-state"
+        fi
         ;;
     esac
     ;;
