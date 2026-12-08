@@ -351,9 +351,9 @@ Before opting in, add `"tag:t3-sandbox-worker": ["YOUR_LOGIN"]` to `tagOwners` i
 
 The first answer is saved on the sandbox and overrides the `T3_SANDBOX_WORKER` environment or config setting.
 Use `t3-sandbox worker yes` or `t3-sandbox worker no` to change the override, or `t3-sandbox worker reset`
-to use the setting again. Run `t3-sandbox up` to request the resulting tags. If the tags still differ,
-edit the device's tags in the Tailscale admin console without reauthenticating. `t3-sandbox doctor` checks
-whether the device has the expected tags.
+to use the setting again. Then run `t3-sandbox up`. When the tags change, it prints a Tailscale login link;
+open it to apply them. If the tags still differ, edit the device's tags in the Tailscale admin console.
+`t3-sandbox doctor` checks whether the device has the expected tags.
 
 ## What's inside
 
