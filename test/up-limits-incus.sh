@@ -39,9 +39,15 @@ case "$1 $2" in
         ;;
       sh)
         state=Running
-        if [[ -f $T3_TEST_INCUS_STATE/backend-state ]]; then state=$(cat "$T3_TEST_INCUS_STATE/backend-state"); fi
-        status=$(jq -cn --arg tags "$(cat "$T3_TEST_INCUS_STATE/tags")" --arg state "$state" \
-          '{BackendState:$state,Self:{DNSName:"test.example.ts.net.",Tags:($tags | split(","))}}')
+        if [[ -f $T3_TEST_INCUS_STATE/backend-state ]]; then state=$(<"$T3_TEST_INCUS_STATE/backend-state"); fi
+        # A restarting daemon has no netmap, so no tags, until it reconnects.
+        if [[ -f $T3_TEST_INCUS_STATE/restarting-until ]] &&
+          ((EPOCHSECONDS < $(<"$T3_TEST_INCUS_STATE/restarting-until"))); then
+          state=NoState
+        fi
+        status=$(jq -cn --arg tags "$(<"$T3_TEST_INCUS_STATE/tags")" --arg state "$state" \
+          '{BackendState:$state,Self:(if $state == "NoState" then null
+            else {DNSName:"test.example.ts.net.",Tags:($tags | split(","))} end)}')
         jq "${@:8}" <<<"$status"
         ;;
       tailscale)

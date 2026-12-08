@@ -51,7 +51,7 @@ else
 fi
 EOF
 chmod +x "$fake_bin/cat"
-for tool in awk bash cut dirname install readlink rm sed uname git jq sh mktemp tee grep; do
+for tool in awk bash cut dirname install readlink rm sed sleep uname git jq sh mktemp tee grep; do
   ln -s "$(command -v "$tool")" "$fake_bin/$tool"
 done
 export PATH=$fake_bin:$PATH
@@ -139,6 +139,12 @@ rm -f "$T3_TEST_INCUS_STATE/reauthed"
 set_tags "$worker,$base"
 out=$(run </dev/null) || fail "up with matching tags failed: $out"
 ! reauthed || fail "up asked for a login although the tags already matched"
+
+# A restarting daemon's missing tags aren't a change.
+printf %s $((EPOCHSECONDS + 2)) >"$T3_TEST_INCUS_STATE/restarting-until"
+out=$(run </dev/null) || fail "up after a daemon restart failed: $out"
+! reauthed || fail "up asked for a login while the daemon was restarting"
+rm "$T3_TEST_INCUS_STATE/restarting-until"
 
 # Retagging a logged-in device needs a login, or Tailscale expires its key.
 worker_cmd reset >/dev/null

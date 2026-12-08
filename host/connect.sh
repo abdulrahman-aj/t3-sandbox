@@ -27,7 +27,15 @@ git_email=$(git config user.email || true)
 tag=tag:t3-sandbox
 # shellcheck disable=SC2016 # a jq variable
 tagged() { ts_jq "$name" -e --arg t "$tag" '.Self.Tags // [] | index($t)' >/dev/null 2>&1; }
-state=$(ts_jq "$name" -r .BackendState 2>/dev/null || true)
+# A restarting daemon reports NoState or Starting before its tags arrive, so
+# wait for those to pass rather than read the missing tags as a change.
+backend_state() { ts_jq "$name" -r .BackendState 2>/dev/null || true; }
+state=$(backend_state)
+for _ in {1..30}; do
+  [[ $state == NoState || $state == Starting ]] || break
+  sleep 1
+  state=$(backend_state)
+done
 # The policy's test names the user's login, which only an untagged device
 # still shows.
 login=$(ts_jq "$name" -r '.User[(.Self.UserID | tostring)].LoginName // empty' 2>/dev/null || true)
