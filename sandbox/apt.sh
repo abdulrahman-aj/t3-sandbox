@@ -4,23 +4,36 @@
 # syncs (returning 404 or "File has unexpected size"), and archive.ubuntu.com
 # throttles some networks to under 100 kB/s. Probing picks the fastest healthy
 # mirror for all suites; on failure, install clears stale lists and retries on
-# the next mirror.
+# the next mirror. Supports both DEB822 (/etc/apt/sources.list.d/ubuntu.sources)
+# and legacy one-line (/etc/apt/sources.list, used by linuxcontainers images).
 #
 # Usage:
 #   apt.sh configure
 #   apt.sh install [--if-missing] [APT_GET_OPT...] -- PKG...
 set -euo pipefail
 
-sources=${T3_SANDBOX_APT_SOURCES:-/etc/apt/sources.list.d/ubuntu.sources}
 conf=${T3_SANDBOX_APT_CONF:-/etc/apt/apt.conf.d/99t3-sandbox}
 lists_dir=${T3_SANDBOX_APT_LISTS:-/var/lib/apt/lists}
 os_release=${T3_SANDBOX_OS_RELEASE:-/etc/os-release}
 
+# Auto-detect the active Ubuntu sources file unless overridden for tests.
+sources=${T3_SANDBOX_APT_SOURCES:-}
+if [[ -z $sources ]]; then
+  if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+    sources=/etc/apt/sources.list.d/ubuntu.sources
+  elif [[ -s /etc/apt/sources.list ]]; then
+    sources=/etc/apt/sources.list
+  fi
+fi
+
 # Full Ubuntu archive mirrors that serve all suites including -security, so
-# main, updates and security stay on one consistent mirror. security.ubuntu.com
-# stays last as a fallback if none of the primary mirrors work.
+# main, updates and security stay on one consistent mirror. Cloud regional
+# mirrors sit inside Azure and AWS (where GitHub runners run) and win the
+# latency probe automatically; security.ubuntu.com stays last as a fallback.
 primary_mirrors=(
   http://azure.archive.ubuntu.com/ubuntu
+  http://us-west-2.ec2.archive.ubuntu.com/ubuntu
+  http://us-east-1.ec2.archive.ubuntu.com/ubuntu
   http://archive.ubuntu.com/ubuntu
   http://mirrors.edge.kernel.org/ubuntu
 )
@@ -45,13 +58,27 @@ Acquire::https::Timeout "30";
 EOF
 }
 
-# Only manage ubuntu.sources when every URI in it is one of Ubuntu's default or
-# managed mirrors, so a user's custom mirror stays untouched.
+is_deb822() {
+  [[ $sources == *.sources ]]
+}
+
+list_uris() {
+  if is_deb822; then
+    sed -n 's/^[[:space:]]*URIs:[[:space:]]*//p' "$sources"
+  else
+    awk '/^[[:space:]]*deb(-src)?[[:space:]]/ {
+      for (i = 2; i <= NF; i++) if ($i ~ /^https?:\/\//) { print $i; break }
+    }' "$sources"
+  fi
+}
+
+# Only manage the sources file when every URI in it is one of Ubuntu's default
+# or managed mirrors, so a user's custom mirror stays untouched.
 is_managed_sources() {
   local uri known matched
-  [[ -f $sources ]] || return 1
+  [[ -n $sources && -f $sources ]] || return 1
   local uris=()
-  mapfile -t uris < <(sed -n 's/^[[:space:]]*URIs:[[:space:]]*//p' "$sources")
+  mapfile -t uris < <(list_uris)
   ((${#uris[@]} > 0)) || return 1
   for uri in "${uris[@]}"; do
     uri=${uri%/}
@@ -67,13 +94,19 @@ is_managed_sources() {
 }
 
 current_uris() {
-  sed -n 's/^[[:space:]]*URIs:[[:space:]]*//p' "$sources" | sed 's:/*$::' | sort -u
+  list_uris | sed 's:/*$::' | sort -u
 }
 
 set_mirror() {
   local mirror=${1%/} tmp
   tmp=$(mktemp "${sources}.XXXXXX")
-  sed "s|^[[:space:]]*URIs:[[:space:]].*|URIs: $mirror|" "$sources" >"$tmp"
+  if is_deb822; then
+    sed "s|^[[:space:]]*URIs:[[:space:]].*|URIs: $mirror|" "$sources" >"$tmp"
+  else
+    awk -v m="$mirror" '/^[[:space:]]*deb(-src)?[[:space:]]/ {
+      for (i = 2; i <= NF; i++) if ($i ~ /^https?:\/\//) { $i = m; break }
+    } { print }' "$sources" >"$tmp"
+  fi
   chmod 0644 "$tmp"
   mv "$tmp" "$sources"
 }
@@ -157,7 +190,10 @@ configure() {
   fi
   local ranked=()
   mapfile -t ranked < <(rank_mirrors)
-  ((${#ranked[@]} > 0)) && set_mirror "${ranked[0]}"
+  if ((${#ranked[@]} > 0)); then
+    set_mirror "${ranked[0]}"
+    echo "t3-sandbox: using apt mirror ${ranked[0]} ($sources)" >&2
+  fi
 }
 
 install_pkgs() {

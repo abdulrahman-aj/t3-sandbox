@@ -109,7 +109,22 @@ PATH="$tmp/bin:$PATH" \
   T3_SANDBOX_APT_SOURCES="$sources" \
   bash "$repo/sandbox/apt.sh" install --if-missing -- xxd vim
 
-# 4. Custom non-Ubuntu user mirrors are never overwritten by configure.
+# 4. Legacy one-line /etc/apt/sources.list format (used by linuxcontainers images).
+legacy=$tmp/sources.list
+cat >"$legacy" <<'EOF'
+# comment line
+deb http://archive.ubuntu.com/ubuntu resolute main restricted universe multiverse
+deb http://archive.ubuntu.com/ubuntu resolute-updates main restricted universe multiverse
+deb http://security.ubuntu.com/ubuntu resolute-security main restricted universe multiverse
+EOF
+T3_SANDBOX_APT_SOURCES="$legacy" \
+  T3_SANDBOX_APT_MIRRORS="$bad_url,$good_url" \
+  bash "$repo/sandbox/apt.sh" configure 2>/dev/null
+grep -qx "deb $good_url resolute main restricted universe multiverse" "$legacy" ||
+  fail "configure didn't rewrite legacy sources.list: $(cat "$legacy")"
+! grep -q "security.ubuntu.com" "$legacy" || fail "configure kept security.ubuntu.com in sources.list"
+
+# 5. Custom non-Ubuntu user mirrors are never overwritten by configure.
 cat >"$sources" <<'EOF'
 Types: deb
 URIs: http://apt.corp.example/ubuntu

@@ -33,9 +33,11 @@ bash "$repo/host/create.sh" "$name" images:ubuntu/26.04
 timeout 60 "$t3s" snapshot probe < <(sleep 600 </dev/null 2>/dev/null)
 
 echo "== checks"
+# Nested `docker run` is checked on every supported host distro VM in
+# test/host-setup.sh (the ubuntu-24.04 runner's Incus 6.0.0 AppArmor blocks
+# nested sysctl writes inside Docker containers).
 # shellcheck disable=SC2016 # expanded by the sandbox's shell
-as_agent 'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok' ||
-  { incus exec "$name" -- systemctl status docker containerd --no-pager -n 30; exit 1; }
+as_agent 'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; echo tools-ok'
 
 # The agent toolbox and its config, and the agent's PATH from every way in.
 bash "$repo/test/sandbox.sh" "$name"
@@ -131,8 +133,13 @@ incus exec "$name" -- bash -euo pipefail -c '
   srv=$!
   trap "kill $srv 2>/dev/null || true; rm -rf \"$empty\"" EXIT
   for _ in $(seq 20); do bash -c ": <>/dev/tcp/127.0.0.1/18080" 2>/dev/null && break; sleep 0.1; done
-  sed -i "s|^[[:space:]]*URIs:.*|URIs: http://127.0.0.1:18080/ubuntu|" /etc/apt/sources.list.d/ubuntu.sources
-  T3_SANDBOX_APT_MIRRORS="http://127.0.0.1:18080/ubuntu,http://azure.archive.ubuntu.com/ubuntu,http://archive.ubuntu.com/ubuntu" \
+  if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+    sed -i "s|^[[:space:]]*URIs:.*|URIs: http://127.0.0.1:18080/ubuntu|" /etc/apt/sources.list.d/ubuntu.sources
+  else
+    awk "{ for (i = 2; i <= NF; i++) if (\$i ~ /^https?:\/\//) { \$i = \"http://127.0.0.1:18080/ubuntu\"; break } } { print }" /etc/apt/sources.list >/etc/apt/sources.list.new
+    mv /etc/apt/sources.list.new /etc/apt/sources.list
+  fi
+  T3_SANDBOX_APT_MIRRORS="http://127.0.0.1:18080/ubuntu,http://us-west-2.ec2.archive.ubuntu.com/ubuntu,http://azure.archive.ubuntu.com/ubuntu,http://archive.ubuntu.com/ubuntu" \
     bash /usr/local/share/t3-sandbox/apt.sh install --if-missing -q --no-install-recommends -- ed
   command -v ed >/dev/null
 '
