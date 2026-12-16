@@ -231,15 +231,16 @@ run_update() {
 }
 
 run_install() {
-  configure
-  build_try_mirrors
-  local split=1 arg
+  local arg download_only=0 local_deb=0
   for arg in "$@"; do
     case $arg in
-      # apt-get --no-download fails on local .deb arguments ("Pathname to install is not absolute").
-      -d | --download-only | --no-download | -s | --simulate | --just-print | --dry-run | *.deb) split=0 ;;
+      --no-download | -s | --simulate | --just-print | --dry-run) exec "$real_apt" "$@" ;;
+      -d | --download-only) download_only=1 ;;
+      *.deb) local_deb=1 ;;
     esac
   done
+  configure
+  build_try_mirrors
   local idx=0 mirror dl_timeout=${T3_SANDBOX_APT_DOWNLOAD_TIMEOUT:-90} dl_cmd=() upd_cmd=()
   for mirror in "${try_mirrors[@]}"; do
     idx=$((idx + 1))
@@ -253,18 +254,24 @@ run_install() {
       fi
       "${upd_cmd[@]}" || continue
     fi
-    if ((split)); then
-      dl_cmd=("$real_apt" --download-only "$@")
-      if ((idx < ${#try_mirrors[@]})); then
-        dl_cmd=(timeout "$dl_timeout" "${dl_cmd[@]}")
-      fi
-      if "${dl_cmd[@]}" && "$real_apt" --no-download "$@"; then
-        return 0
-      fi
+    if ((download_only)); then
+      dl_cmd=("$real_apt" "$@")
     else
-      if "$real_apt" "$@"; then
-        return 0
+      dl_cmd=("$real_apt" --download-only "$@")
+    fi
+    if ((idx < ${#try_mirrors[@]})); then
+      dl_cmd=(timeout "$dl_timeout" "${dl_cmd[@]}")
+    fi
+    if "${dl_cmd[@]}"; then
+      # Retry only index updates and downloads; once all .debs are fetched,
+      # run dpkg/postinst once and propagate its exit status unchanged.
+      ((download_only)) && return 0
+      if ((local_deb)); then
+        # apt-get --no-download rejects local .deb paths; dependencies are
+        # already cached in /var/cache/apt/archives from --download-only above.
+        exec "$real_apt" "$@"
       fi
+      exec "$real_apt" --no-download "$@"
     fi
     [[ -n $mirror ]] || sleep 3
   done
@@ -272,10 +279,13 @@ run_install() {
 }
 
 prepare_image() {
-  local alias=${1:-ci-ubuntu}
+  local alias=${1:?usage: ci-apt-get.sh prepare-image ALIAS}
+  if incus image info "$alias" >/dev/null 2>&1; then
+    echo "ci-apt: image alias $alias already exists" >&2
+    return 1
+  fi
   # Global so the EXIT trap still sees it after prepare_image returns under set -u.
   prep="ci-apt-prep-$$"
-  incus image delete "$alias" >/dev/null 2>&1 || true
   incus init images:ubuntu/26.04 "$prep" </dev/null
   trap 'incus delete --force "$prep" >/dev/null 2>&1 || true' EXIT
   incus file push --create-dirs --mode=0755 "$0" "$prep/usr/local/bin/apt-get" </dev/null

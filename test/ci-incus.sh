@@ -17,8 +17,7 @@ sudo udevadm trigger --name-match=kvm
 debs=$HOME/.cache/ci-apt
 mkdir -p "$debs/partial"
 ci_apt=$(dirname "$0")/ci-apt-get.sh
-sudo bash "$ci_apt" configure
-sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
+sudo bash "$ci_apt" update -q
 install() {
   sudo bash "$ci_apt" install -yq -o Dir::Cache::archives="$debs" incus qemu-system-x86 ovmf
 }

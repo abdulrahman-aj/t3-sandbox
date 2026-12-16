@@ -147,11 +147,12 @@ link_output=$(in_vm journalctl -b -q -o cat _UID="$link_uid" _SYSTEMD_USER_UNIT=
 
 sandbox_image=images:ubuntu/26.04
 if [[ -n ${CI:-} ]]; then
-  in_vm bash /root/t3-sandbox/test/ci-apt-get.sh prepare-image ci-ubuntu
-  sandbox_image=ci-ubuntu
+  ci_image="t3s-ci-ubuntu-$$"
+  in_vm bash /root/t3-sandbox/test/ci-apt-get.sh prepare-image "$ci_image"
+  sandbox_image=$ci_image
 fi
 in_vm bash "$share/host/create.sh" test-sandbox "$sandbox_image"
-[[ -z ${CI:-} ]] || in_vm incus image delete ci-ubuntu
+[[ -z ${CI:-} ]] || in_vm incus image delete "$ci_image"
 # An agent's shell has a pipe on stdin that never closes; snapshot must not
 # wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.
 in_vm bash -c 'timeout 60 env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe < <(sleep 600 </dev/null 2>/dev/null)'

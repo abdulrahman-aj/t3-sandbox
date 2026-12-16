@@ -8,6 +8,8 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 name="t3s-sandbox-ci"
+ci_image="t3s-ci-ubuntu-$$"
+ci_image_created=
 pkg_root=
 shopt -s nullglob
 debs=("$repo"/out/packages/*.deb)
@@ -28,7 +30,7 @@ export T3_SANDBOX_NAME=$name
 
 cleanup() {
   incus delete --force "$name" >/dev/null 2>&1 || true
-  incus image delete ci-ubuntu >/dev/null 2>&1 || true
+  [[ -z $ci_image_created ]] || incus image delete "$ci_image" >/dev/null 2>&1 || true
   [[ -z $pkg_root ]] || rm -rf "$pkg_root"
   rm -rf /opt/fake-opencode /tmp/cache-a /tmp/cache-b /tmp/cache-c /tmp/cache-doctor
 }
@@ -44,9 +46,11 @@ fail() { echo "FAIL $*" >&2; exit 1; }
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 
 echo "== create sandbox"
-bash "$repo/test/ci-apt-get.sh" prepare-image ci-ubuntu
-bash "$share/host/create.sh" "$name" ci-ubuntu
-incus image delete ci-ubuntu
+bash "$repo/test/ci-apt-get.sh" prepare-image "$ci_image"
+ci_image_created=1
+bash "$share/host/create.sh" "$name" "$ci_image"
+incus image delete "$ci_image"
+ci_image_created=
 # An agent's shell has a pipe on stdin that never closes; snapshot must not wait on it.
 # shellcheck disable=SC2217 # keep sleep's stdin closed while holding stdout open
 timeout 60 "$t3s" snapshot probe < <(sleep 600 </dev/null 2>/dev/null)
@@ -148,7 +152,10 @@ echo "== apt 404 failover"
 # Fail if tree is already installed so this always forces a real download.
 # shellcheck disable=SC2016 # expanded in the sandbox
 incus exec "$name" -- bash -euo pipefail -c '
-  ! command -v tree >/dev/null
+  if command -v tree >/dev/null; then
+    echo "FAIL tree is already installed; cannot force a real download" >&2
+    exit 1
+  fi
   apt-get clean
   empty=$(mktemp -d)
   python3 -m http.server 18080 --bind 127.0.0.1 --directory "$empty" >/dev/null 2>&1 &
