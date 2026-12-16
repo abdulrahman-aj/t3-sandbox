@@ -14,13 +14,13 @@ overrides:
   # incus-base skips the QEMU and GUI libraries that incus pulls in for VMs.
   deb:
     # The removal hook stops timers through each logged-in user's bus.
-    depends: [incus-base, btrfs-progs, curl, dbus-user-session, gh, git, jq, openssh-client, sudo]
+    depends: [incus-base, btrfs-progs, curl, dbus-user-session, gh, git, jq, openssh-client, python3, rsync, sudo]
     suggests: [python3-gi]
   rpm:
-    depends: [incus, btrfs-progs, curl, gh, git, jq, openssh-clients, sudo]
+    depends: [incus, btrfs-progs, curl, gh, git, jq, openssh-clients, python3, rsync, sudo]
     suggests: [python3-gobject-base]
   archlinux:
-    depends: [incus, btrfs-progs, curl, github-cli, git, jq, openssh, sudo]
+    depends: [incus, btrfs-progs, curl, github-cli, git, jq, openssh, python, rsync, sudo]
     suggests: [python-gobject]
 contents:
   - src: bin/t3-sandbox
@@ -30,6 +30,12 @@ contents:
     dst: /usr/share/t3-sandbox/host
   - src: sandbox/
     dst: /usr/share/t3-sandbox/sandbox
+  - src: ../share/t3-sandbox/sandbox/heavy/heavy
+    dst: /usr/bin/heavy
+    type: symlink
+  - src: ../../../share/t3-sandbox/host/heavy-policy.sh
+    dst: /usr/lib/systemd/user-environment-generators/70-t3-sandbox-heavy
+    type: symlink
   - src: completions/t3-sandbox.bash
     dst: /usr/share/bash-completion/completions/t3-sandbox
   - src: completions/t3-sandbox.fish

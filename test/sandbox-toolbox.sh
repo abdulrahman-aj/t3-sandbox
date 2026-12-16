@@ -22,6 +22,7 @@ check awk-is-gawk test "$(awk 'BEGIN { print gensub(/a/, "b", "g", "aa") }' 2>&1
 check zstd sh -c 'echo hi | zstd | zstd -d'
 check lsof lsof -p $$
 check rsync rsync --version
+check heavy heavy --help
 check zip sh -c 'echo hi >f && zip -q z.zip f && unzip -l z.zip'
 check sqlite3 sqlite3 :memory: 'select 1'
 check strace strace -o /dev/null true

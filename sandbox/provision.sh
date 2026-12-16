@@ -120,6 +120,9 @@ install -m 0644 "$dir/t3-sandbox-update.service" "$dir/t3-sandbox-update.timer" 
 systemctl daemon-reload
 systemctl enable --now t3-sandbox-update.timer
 
+chmod 0755 "$dir/heavy/heavy"
+ln -sfn "$dir/heavy/heavy" /usr/local/bin/heavy
+
 # The on-demand desktop (desktop.sh): a user unit for the agent user, started
 # only by the command, so it costs nothing until used.
 install -m 0644 "$dir/t3-sandbox-desktop.service" /etc/systemd/user/

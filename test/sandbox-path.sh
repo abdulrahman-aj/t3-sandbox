@@ -3,7 +3,7 @@
 # that shell's own PATH: the agent's tools resolve and no entry repeats.
 # $1 names the shell.
 t3s_missing=
-for t3s_tool in node uv nix claude; do
+for t3s_tool in heavy node uv nix claude; do
   command -v "$t3s_tool" >/dev/null 2>&1 || t3s_missing="$t3s_missing $t3s_tool"
 done
 t3s_repeated=$(printf '%s\n' "$PATH" | tr : '\n' | sort | uniq -d | tr '\n' ' ')

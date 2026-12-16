@@ -26,6 +26,7 @@
             jq
             util-linux
             git
+            rsync
             # make packages, and the release workflow's signing and repos
             nfpm
             apt

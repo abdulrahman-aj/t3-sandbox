@@ -11,6 +11,9 @@
   git,
   gnused,
   jq,
+  openssh,
+  python3,
+  rsync,
   util-linux,
 }:
 stdenvNoCC.mkDerivation {
@@ -35,6 +38,7 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     # Stage the files even in an unsandboxed build with a user bus.
     make install PREFIX=$out DESTDIR=/
+    wrapProgram $out/bin/heavy --suffix PATH : ${lib.makeBinPath [ git openssh python3 rsync ]}
     wrapProgram $out/bin/t3-sandbox --suffix PATH : ${
       lib.makeBinPath [
         coreutils
