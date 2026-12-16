@@ -54,6 +54,7 @@ check:
 	bash test/up-limits.sh
 	bash test/heavy-policy.sh
 	python3 test/test-heavy.py
+	bash test/apt-mirror.sh
 
 packages:
 	rm -rf out/packages && mkdir -p out/packages
