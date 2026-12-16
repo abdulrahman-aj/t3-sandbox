@@ -66,8 +66,9 @@ sandbox is separate from one on the PC's Linux boot, and is named `<computer>-wi
 again repairs and updates the Windows side; `t3-sandbox uninstall-windows` removes it. Details, and what's still
 untested, are in [docs/windows.md](docs/windows.md).
 
-**From a checkout:** `make install` puts `t3-sandbox` in `~/.local/bin`. It needs Incus's dependencies, which
-`t3-sandbox up` installs, plus `gh`, `git`, `curl`, `jq` and the OpenSSH client. `make install` starts the
+**From a checkout:** `make install` puts `t3-sandbox` and `heavy` in `~/.local/bin`. It needs Incus's dependencies,
+which `t3-sandbox up` installs, plus `gh`, `git`, `curl`, `jq` and the OpenSSH client. `heavy` needs Python 3 and
+rsync. With this per-user install, set `AGENT_HEAVY_JOBS=deny` yourself to route jobs. `make install` starts the
 link timer when the installing user has a running systemd user manager. It doesn't install the system service
 that keeps the host [awake](#staying-awake).
 
@@ -338,9 +339,29 @@ and the RAM minus 8 GiB. CPU priority ranks processes only inside WSL's VM, so f
 
 ### Heavy jobs
 
-A sandbox that accepts heavy jobs carries a second Tailscale tag, `tag:t3-sandbox-worker`. t3-sandbox only sets
-the tag. Your own tools pick workers by it: for example, a build wrapper on a laptop can send builds and VMs to a
-worker sandbox on a desktop.
+Run `heavy -- make check` in a Git worktree to send the job from a laptop to a worker sandbox. The Linux packages
+install `heavy` on the host, and `t3-sandbox up` installs it inside the sandbox. A worker runs jobs locally.
+Other sandboxes refuse them.
+
+On the host, `heavy` runs locally unless `AGENT_HEAVY_JOBS=deny`. With that setting, it looks for online workers
+with both `tag:t3-sandbox` and `tag:t3-sandbox-worker`. It copies the worktree over SSH, including uncommitted
+changes but skipping untracked files Git ignores. Use `heavy --out build -- make` to copy results back from
+`build/`. See `heavy --help` for staging, cleanup and exit codes.
+
+If no worker can start the job, `heavy` exits 255. With explicit permission, use `heavy --allow-local -- make check`
+to allow local fallback if no worker is available. Once a job starts remotely, `heavy` never retries it locally.
+
+The packages set `AGENT_HEAVY_JOBS=deny` for systemd user services on portable hosts outside VMs and containers.
+To override detection, put `HEAVY_JOBS=allow` or `HEAVY_JOBS=deny` in
+`~/.config/environment.d/70-heavy.conf`. Remove the override or use `HEAVY_JOBS=auto` to restore detection.
+Run `systemctl --user daemon-reload` and restart T3 to pick up the change.
+
+If you used `heavy` from agent-config, the policy check moved from install time to user manager startup and
+reload. It now uses the same chassis check as `t3-sandbox up`, which consults DMI for any chassis type it
+doesn't recognize. The package leaves the old `61-agent-heavy-jobs.conf` alone. Remove it to let automatic
+detection control the policy.
+
+#### Accept jobs from other machines
 
 When the first interactive `up` asks whether to accept heavy jobs from your other machines, the default
 is No on portable hosts and Yes elsewhere. Without a terminal or with `up --no-prompt`, an unset

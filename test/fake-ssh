@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stands in for ssh in test/test-heavy.py: runs the remote command on this machine
+# with a per-peer HOME under $HEAVY_FAKE_PEERS/<host>.
+account=
+while [[ ${1:-} == -* ]]; do
+  case $1 in
+    -l) account=$2; shift 2 ;;
+    -o | -p) shift 2 ;;
+    *) shift ;;
+  esac
+done
+# Direct SSH uses agent@host, while rsync passes the account with -l.
+host=${1#*@}
+[[ $1 == *@* ]] && account=${1%%@*}
+[[ $account == agent && -n $host ]] || { echo "fake-ssh: expected agent@host" >&2; exit 255; }
+shift
+peer_home="$HEAVY_FAKE_PEERS/$host"
+[ -d "$peer_home" ] || exit 255
+unset AGENT_HEAVY_JOBS
+export HOME="$peer_home"
+if [ -f "$peer_home/.status-after-probe" ]; then
+  (cd "$peer_home" && bash -c "$*"); rc=$?
+  mv -- "$peer_home/.status-after-probe" "$peer_home/.tailscale-status"
+  exit "$rc"
+fi
+cd "$peer_home" && exec bash -c "$*"

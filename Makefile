@@ -20,6 +20,10 @@ install:
 	install -Dm755 bin/t3-sandbox $(DESTDIR)$(PREFIX)/bin/t3-sandbox
 	install -d $(DESTDIR)$(PREFIX)/share/t3-sandbox
 	cp -r host sandbox $(DESTDIR)$(PREFIX)/share/t3-sandbox/
+	ln -sfn ../share/t3-sandbox/sandbox/heavy/heavy $(DESTDIR)$(PREFIX)/bin/heavy
+	install -d $(DESTDIR)$(PREFIX)/lib/systemd/user-environment-generators
+	ln -sfn ../../../share/t3-sandbox/host/heavy-policy.sh \
+	  $(DESTDIR)$(PREFIX)/lib/systemd/user-environment-generators/70-t3-sandbox-heavy
 	install -Dm644 completions/t3-sandbox.bash $(DESTDIR)$(PREFIX)/share/bash-completion/completions/t3-sandbox
 	install -Dm644 completions/t3-sandbox.fish $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/t3-sandbox.fish
 	install -Dm644 completions/_t3-sandbox $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_t3-sandbox
@@ -35,7 +39,7 @@ install:
 	fi
 
 check:
-	shellcheck bin/t3-sandbox completions/t3-sandbox.bash host/*.sh package/*.sh sandbox/*.sh test/*.sh release/*.sh windows/*.sh
+	shellcheck bin/t3-sandbox completions/t3-sandbox.bash host/*.sh package/*.sh sandbox/*.sh sandbox/heavy/remote.sh test/*.sh test/fake-ssh release/*.sh windows/*.sh
 # tray.py is parsed, not compiled, so no __pycache__ lands in the packages.
 	python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' host/tray.py
 	bash test/tailnet-policy.sh
@@ -48,6 +52,8 @@ check:
 	bash test/install-link.sh
 	bash test/obsolete-settings.sh
 	bash test/up-limits.sh
+	bash test/heavy-policy.sh
+	python3 test/test-heavy.py
 	bash test/apt-mirror.sh
 
 packages:

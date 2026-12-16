@@ -1,0 +1,682 @@
+#!/usr/bin/env python3
+"""Run a heavy job locally or on a Tailscale worker.
+
+COMMAND runs from cwd via `bash -c`:
+  one word (shell line): heavy -- 'cd lab && make'
+  several words (argv):  heavy -- touch "my file"
+Remote runs need a git worktree and stage it, uncommitted edits included, to
+~/.cache/heavy/work/<id>/tree (linked worktrees copy common .git to .../git).
+Each job takes 1 slot. Hosts allow 1 slot per 10 GiB of effective RAM and
+8 available CPUs (at least 1). `heavy:` lines go to stderr.
+"""
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+LIBEXEC = Path(__file__).resolve().parent
+sys.path.insert(0, str(LIBEXEC))
+sys.dont_write_bytecode = True
+from heavy_system import has_worker_tags, host_slots, sandbox_is_worker, tailscale_status
+
+SSH = os.environ.get("HEAVY_SSH", "ssh")
+CONNECT_TIMEOUT = 5  # seconds; per-peer ssh timeout for probing and transport
+SSH_ARGS = [SSH, "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}"]
+LOCK_DIR = os.environ.get("HEAVY_LOCK_DIR") or f"/tmp/heavy-{os.getuid()}"
+STAGE_ROOT = ".cache/heavy/work"
+GRACE = 10  # seconds between SIGTERM and SIGKILL for a job's process group
+FAILED = 255  # heavy's own failures; the job didn't run or its status was lost
+DENIED = object()  # peer began denying before the remote job started
+MARK = f"\x1eheavy-{secrets.token_hex(8)} ".encode()  # per-run protocol prefix on stderr
+SANDBOX_DENIED = "this sandbox doesn't accept heavy jobs; report that the job needs a worker"
+
+EPILOG = """\
+routing:
+  Worker sandboxes run locally. Other sandboxes refuse heavy jobs.
+  Outside a sandbox, a non-denying host runs locally. A host with
+  AGENT_HEAVY_JOBS=deny probes online Linux workers over SSH as agent, in
+  MagicDNS name order (or Tailscale IP). Workers carry both tag:t3-sandbox
+  and tag:t3-sandbox-worker and are checked again before launch.
+  If no worker answers or all eligible workers begin denying before launch,
+  heavy exits 255. With --allow-local, it falls back locally with
+  AGENT_HEAVY_JOBS unset.
+  Once a remote job starts, heavy never retries it locally.
+
+staging and repo files:
+  Each job gets a private TMPDIR, removed after cleanup. Local runs also
+  sweep stale temp dirs once orphaned jobs exit.
+  Clear staged copies on a peer: rm -rf ~/.cache/heavy/work
+  Uploads skip gitignored untracked files.
+  .heavyignore    rsync excludes at worktree root protect peer copies too.
+                  Use "+ /path" to upload an ignored path. Don't exclude .git.
+  .heavy-cleanup  bash script at worktree root run after job, even on signal
+
+exit codes: job status unchanged; 128+N on signal N; 255 heavy error; 2 bad args
+A job can also exit 255; check `heavy:` on stderr (`running on` and `done on`
+for a started job, `lost the job` if the peer drops, or a pre-launch error).
+TERM/INT/HUP stops the job group (here or on peer) and runs .heavy-cleanup.
+A KILL leaves a local job running; a remote one stops when its ssh pipe closes.
+"""
+
+stop_signal = None
+
+
+def remote_script(**env):
+    """Wrap remote.sh in `{ ... }` with shlex-quoted variable assignments for `bash -l -s`."""
+    body = (LIBEXEC / "remote.sh").read_text()
+    # Ship the checks with the runner so the peer can use them before staging.
+    checks = shlex.quote((LIBEXEC / "heavy_system.py").read_text())
+    header = "".join(f"{k}={shlex.quote(v)}\n" for k, v in env.items())
+    return f'{header}{{\nheavy_system() {{ python3 -c {checks} "$@"; }}\n{body}\n}}\n'.encode()
+
+
+def write_stderr(data):
+    if data:
+        with contextlib.suppress(OSError):
+            os.write(2, data)
+
+
+def say(message):
+    write_stderr(f"heavy: {message}\n".encode())
+
+
+def make_job_tmp(base):
+    """Create a short, lock-tracked private TMPDIR under LOCK_DIR (e.g. /tmp/heavy-1000/t-a1b2)."""
+    if os.path.islink(base):
+        raise OSError(f"refusing symlink in temp root: {base}")
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    for _ in range(32):
+        tmp_dir = os.path.join(base, f"t-{secrets.token_hex(2)}")
+        lock_path = tmp_dir + ".lock"
+        try:
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.mkdir(tmp_dir, 0o700)
+            return tmp_dir, lock_path, fd
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(lock_path)
+            os.close(fd)
+            raise
+    raise OSError(f"couldn't allocate a unique temp dir in {base}")
+
+
+def sweep_stale_tmps(base):
+    """Remove local job temp dirs left by SIGKILLed clients once their jobs exit."""
+    if not os.path.isdir(base) or os.path.islink(base):
+        return
+    try:
+        entries = os.listdir(base)
+    except OSError:
+        return
+    for name in entries:
+        if not name.startswith("t-") or name.endswith(".lock"):
+            continue
+        entry = os.path.join(base, name)
+        lock_path = entry + ".lock"
+        if os.path.islink(entry) or os.path.islink(lock_path) or not os.path.isdir(entry):
+            continue
+        try:
+            fd = os.open(lock_path, os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            remove_tree(entry)
+            if not os.path.exists(entry):
+                with contextlib.suppress(OSError):
+                    os.unlink(lock_path)
+        finally:
+            os.close(fd)
+
+
+def remove_tree(path):
+    """Remove a private temp directory, making read-only subdirs removable first."""
+    if not path or not os.path.exists(path) or os.path.islink(path):
+        return
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o700)
+    for cur, dirs, _ in os.walk(path):
+        for name in dirs:
+            sub = os.path.join(cur, name)
+            if not os.path.islink(sub):
+                with contextlib.suppress(OSError):
+                    os.chmod(sub, 0o700)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def escape_rsync_pattern(path):
+    """Escape rsync wildcards; rsync treats backslash as escape only when wildcards appear."""
+    if any(ch in path for ch in "*?["):
+        return path.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?").replace("[", "\\[")
+    return path
+
+
+@contextlib.contextmanager
+def git_ignored_filter(root):
+    """Yield rsync args hiding gitignored untracked paths on sender (letting --delete clear stale copies)."""
+    res = subprocess.run(
+        ["git", "-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+        capture_output=True,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.decode(errors="replace").strip() or f"git ls-files exited {res.returncode}")
+    paths = [os.fsdecode(p).rstrip("/") for p in res.stdout.split(b"\0") if p]
+    if not paths:
+        yield []
+        return
+    fd, path = tempfile.mkstemp(prefix="heavy-ignore-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+            for p in paths:
+                f.write(f"H /{escape_rsync_pattern(p)}\n")
+        yield [f"--filter=merge {path}"]
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+
+
+def git(*args):
+    res = subprocess.run(["git", *args], capture_output=True, text=True)
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def stage_id(root):
+    """Stable 12-hex id for one (source host, worktree) pair."""
+    try:
+        with open("/etc/machine-id") as f:
+            host_id = f.read().strip()
+    except OSError:
+        host_id = ""
+    return hashlib.sha256(f"{host_id or socket.gethostname()}\0{os.path.realpath(root)}".encode()).hexdigest()[:12]
+
+
+def acquire_slot(slots):
+    """Block until one of `slots` locks is held; return (slot, fd), or (None, None) on signal.
+
+    Python opens fds non-inheritable; open/non-busy flock errors raise OSError immediately.
+    """
+    os.makedirs(LOCK_DIR, mode=0o700, exist_ok=True)
+    fds = []
+    try:
+        fds = [os.open(os.path.join(LOCK_DIR, f"slot-{n}.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+               for n in range(1, slots + 1)]
+        held = (None, None)
+        while stop_signal is None and held[0] is None:
+            for idx, fd in enumerate(fds, 1):
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held = (idx, fd)
+                    break
+                except BlockingIOError:
+                    pass
+            else:
+                time.sleep(0.5)
+        for fd in fds:
+            if fd != held[1]:
+                os.close(fd)
+        return held
+    except OSError:
+        for fd in fds:
+            os.close(fd)
+        raise
+
+
+def wait_until(done_fn, timeout, step=0.1):
+    deadline = time.monotonic() + timeout
+    while not done_fn() and time.monotonic() < deadline:
+        time.sleep(step)
+    return done_fn()
+
+
+def kill_pid(pid, sig, group=False):
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        (os.killpg if group else os.kill)(pid, sig)
+
+
+def child_pids(pid):
+    try:
+        with open(f"/proc/{pid}/task/{pid}/children") as f:
+            return [int(x) for x in f.read().split()]
+    except OSError:
+        return []
+
+
+def pid_alive(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rpartition(")")[2].split()[0] not in ("Z", "X")
+    except OSError:
+        return False
+
+
+def stop_local(job):
+    while job.poll() is None and stop_signal is None:
+        time.sleep(0.2)
+    if job.poll() is None:
+        kill_pid(job.pid, signal.SIGTERM, group=True)
+        if not wait_until(lambda: job.poll() is not None, GRACE, 0.2):
+            kill_pid(job.pid, signal.SIGKILL, group=True)
+
+
+def drain_group(pgid):
+    kill_pid(pgid, signal.SIGTERM, group=True)
+    def gone():
+        try:
+            os.killpg(pgid, 0)
+            return False
+        except ProcessLookupError:
+            return True
+    if not wait_until(gone, GRACE):
+        kill_pid(pgid, signal.SIGKILL, group=True)
+
+
+def run_local(command, root, outs, lift_deny=False, sandbox=False):
+    started = time.monotonic()
+    slots = host_slots()
+    try:
+        slot, slot_fd = acquire_slot(slots)
+    except OSError as err:
+        say(f"can't open slot lock in {LOCK_DIR}: {err}")
+        return FAILED
+    if slot is None:
+        return 128 + stop_signal
+    if sandbox:
+        allowed = sandbox_is_worker()
+        if stop_signal is not None or not allowed:
+            os.close(slot_fd)
+            return failed(SANDBOX_DENIED)
+    queued = time.monotonic() - started
+    sweep_stale_tmps(LOCK_DIR)
+    try:
+        job_tmp, tmp_lock_path, tmp_lock_fd = make_job_tmp(LOCK_DIR)
+    except OSError as err:
+        os.close(slot_fd)
+        say(f"can't create job temp dir: {err}")
+        return FAILED
+    say(f"running on {socket.gethostname()}, slot {slot}/{slots}, after {queued:.1f}s in queue")
+    try:
+        job_env = {k: v for k, v in os.environ.items() if not (lift_deny and k == "AGENT_HEAVY_JOBS")}
+        job_env.update(TMPDIR=job_tmp, TMP=job_tmp, TEMP=job_tmp, TEMPDIR=job_tmp)
+        # Inherit tmp_lock_fd (not slot_fd) so a SIGKILLed client's surviving job keeps its
+        # TMPDIR protected until the job itself exits, then the next local run sweeps it.
+        job = subprocess.Popen(["bash", "-c", "--", command], stdin=subprocess.DEVNULL,
+                               env=job_env, pass_fds=(tmp_lock_fd,), start_new_session=True)
+        threading.Thread(target=stop_local, args=(job,), daemon=True).start()
+        rc = job.wait()
+        rc = 128 - rc if rc < 0 else rc
+        drain_group(job.pid)
+        job_time = time.monotonic() - started - queued
+        if root and os.path.isfile(os.path.join(root, ".heavy-cleanup")):
+            if (crc := subprocess.call(["bash", ".heavy-cleanup"], cwd=root, env=job_env,
+                                       stdin=subprocess.DEVNULL)):
+                say(f".heavy-cleanup exited {crc}")
+    finally:
+        remove_tree(job_tmp)
+        if not os.path.exists(job_tmp):
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_lock_path)
+        os.close(tmp_lock_fd)
+        os.close(slot_fd)
+    if outs:
+        say("--out: the job ran in place here, nothing to copy back")
+    if stop_signal is not None:
+        rc = 128 + stop_signal
+    say(f"done on {socket.gethostname()}: queue {queued:.1f}s, job {job_time:.1f}s, "
+        f"total {time.monotonic() - started:.1f}s, exit {rc}")
+    return rc
+
+
+def failed(message):
+    if stop_signal is not None:
+        return 128 + stop_signal
+    say(message)
+    return FAILED
+
+
+def write_stdin(proc, data):
+    with contextlib.suppress(BrokenPipeError, ValueError):
+        proc.stdin.write(data)
+        proc.stdin.flush()
+
+
+def close_stdin(proc):
+    with contextlib.suppress(OSError):
+        proc.stdin.close()
+
+
+def run_rsync(argv, capture=False):
+    """Run rsync in heavy's process group so group SIGKILL kills it too; on signal, reap it + children."""
+    kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True} if capture else {}
+    proc = subprocess.Popen(argv, **kw)
+    kids = []
+
+    def stopper():
+        while proc.poll() is None and stop_signal is None:
+            time.sleep(0.1)
+        if proc.poll() is not None:
+            return
+        kids[:] = child_pids(proc.pid)
+        for pid in (proc.pid, *kids):
+            kill_pid(pid, signal.SIGTERM)
+        if not wait_until(lambda: proc.poll() is not None, GRACE):
+            for pid in (proc.pid, *kids):
+                kill_pid(pid, signal.SIGKILL)
+
+    t = threading.Thread(target=stopper, daemon=True)
+    t.start()
+    out, err = proc.communicate() if capture else (proc.wait(), None)
+    if stop_signal is not None:
+        t.join(timeout=GRACE + 1)
+        if not wait_until(lambda: not any(pid_alive(p) for p in kids), GRACE):
+            for pid in kids:
+                kill_pid(pid, signal.SIGKILL)
+    return proc.returncode, out, err
+
+
+def run_remote(command, root, outs, peer, target, ssh_args):
+    started = time.monotonic()
+    if root is None:
+        say("a remote run copies the git worktree, and this isn't one")
+        return FAILED
+    real_root = os.path.realpath(root)
+    sub_cwd = os.path.relpath(os.path.realpath(os.getcwd()), real_root)
+    if sub_cwd == ".." or sub_cwd.startswith(".." + os.sep):
+        say(f"{os.getcwd()} resolves outside worktree {root}")
+        return FAILED
+    common = git("-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    gitdir = git("-C", root, "rev-parse", "--path-format=absolute", "--git-dir")
+    if common is None or gitdir is None:
+        say(f"git can't find the git dirs of {root}")
+        return FAILED
+    common, gitdir = os.path.realpath(common), os.path.realpath(gitdir)
+    mirror = None if common.startswith(real_root + os.sep) else common
+    sid = stage_id(real_root)
+    stage_tree = f"{STAGE_ROOT}/{sid}/tree"
+    stage_cwd = stage_tree if sub_cwd == "." else f"{stage_tree}/{sub_cwd}"
+    stage_git = f"{STAGE_ROOT}/{sid}/git" if mirror else ""
+    stage_gitdir = ""
+    if mirror:
+        if os.path.commonpath([common, gitdir]) != common:
+            say(f"git dir {gitdir} isn't inside common dir {common}")
+            return FAILED
+        rel_gitdir = os.path.relpath(gitdir, common)
+        stage_gitdir = stage_git if rel_gitdir == "." else f"{stage_git}/{rel_gitdir}"
+    script = remote_script(
+        mode="job", mark=MARK[1:-1].decode(), id=sid, need_git="1" if mirror else "",
+        grace=str(GRACE), lock_dir=os.environ.get("HEAVY_LOCK_DIR", ""),
+        stage_cwd=stage_cwd, stage_tree=stage_tree, stage_gitdir=stage_gitdir,
+        command=command,
+    )
+    rsh = shlex.join(ssh_args)
+    user, host = target.split("@", 1)
+    rsync_target = f"{user}@[{host}]" if ":" in host else target
+    # Own session keeps Ctrl-C or group kill off ssh so heavy closes stdin and still hears remote exit.
+    ssh = subprocess.Popen([*ssh_args, target, "bash", "-l", "-s"],
+                           stdin=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    events, ready, done, go_at = {}, threading.Event(), threading.Event(), [started]
+    pump = threading.Thread(target=pump_stderr, args=(ssh.stderr, events, ready, done, go_at, peer), daemon=True)
+    pump.start()
+    err_msg = None
+    try:
+        write_stdin(ssh, script)
+        while not ready.wait(0.2):
+            if stop_signal is not None:
+                close_stdin(ssh)
+                break
+        if "ready" not in events:
+            if "denied" in events:
+                return DENIED
+            if "lock-failed" in events:
+                say(f"can't open lock on {peer}: {events['lock-failed'][0]}")
+                return FAILED
+            if stop_signal is not None:
+                return 128 + stop_signal
+            err_msg = f"preparing staging dir on {peer} failed"
+            return FAILED
+        queued = events["ready"][1] - started
+        sync_started = time.monotonic()
+        ignore = os.path.join(root, ".heavyignore")
+        # Hold peer upload.lock and verify this run's token inside the receiver so a surviving
+        # rsync from a SIGKILLed client can never overwrite a later run's staging files.
+        mark_str = MARK[1:-1].decode()
+        stage_dir = f"{STAGE_ROOT}/{sid}"
+        rsync_path = (f"flock {stage_dir}/upload.lock bash -c "
+                      f"'read -r g < {stage_dir}/run && [ \"$g\" = {mark_str} ] && exec rsync \"$@\"' _")
+        # Keep ssh stdin open (holding peer's fd 8 lock) until each rsync is reaped.
+        try:
+            with git_ignored_filter(root) as git_ignores:
+                # .heavyignore precedes gitignored hide rules so .heavyignore keeps protecting peer paths.
+                tree_extra = ([f"--exclude-from={ignore}"] if os.path.isfile(ignore) else []) + git_ignores
+                uploads = ([(f"mirroring {mirror}", [], f"{mirror}/", f"{rsync_target}:{stage_git}/")] if mirror else []) + [
+                    (f"copying {root}", tree_extra, f"{root}/", f"{rsync_target}:{stage_tree}/"),
+                ]
+                for label, extra, src, dst in uploads:
+                    rc, _, _ = run_rsync(["rsync", "-a", "-s", "-e", rsh, f"--rsync-path={rsync_path}",
+                                          "--delete", *extra, src, dst])
+                    if rc:
+                        return failed(f"{label} failed (rsync {rc})")
+                    if stop_signal is not None:
+                        return 128 + stop_signal
+        except RuntimeError as err:
+            return failed(f"listing gitignored files in {root} failed: {err}")
+        sync_time = time.monotonic() - sync_started
+        go_at[0] = time.monotonic()
+        threading.Thread(target=stop_remote, args=(ssh, done), daemon=True).start()
+        write_stdin(ssh, b"go\n")
+        done.wait()
+        if "denied" in events:
+            return DENIED
+        if "lock-failed" in events:
+            say(f"can't open slot lock on {peer}: {events['lock-failed'][0]}")
+            return FAILED
+        slot_at = events.get("slot", (None, go_at[0]))[1]
+        done_at = events.get("job-done", (None, time.monotonic()))[1]
+        copy_started = time.monotonic()
+        for out in outs if "exit" in events else []:  # copy-back runs while peer still holds fd 8
+            if stop_signal is not None:
+                break
+            copy_back(out, stage_tree, real_root, peer, rsync_target, rsh)
+        copy_time = time.monotonic() - copy_started
+        if "exit" not in events:
+            err_msg = f"lost the job on {peer}"
+            return 128 + stop_signal if stop_signal is not None else FAILED
+        rc = 128 + stop_signal if stop_signal is not None else int(events["exit"][0])
+        say(f"done on {peer}: queue {queued + slot_at - go_at[0]:.1f}s, sync {sync_time:.1f}s, "
+            f"job {done_at - slot_at:.1f}s, copy-back {copy_time:.1f}s, "
+            f"total {time.monotonic() - started:.1f}s, exit {rc}")
+        return rc
+    finally:
+        close_stdin(ssh)
+        ssh.wait()
+        pump.join()
+        if err_msg and stop_signal is None:
+            say(f"{err_msg} (ssh exited {ssh.returncode})")
+
+
+def pump_stderr(stream, events, ready, done, go_at, peer):
+    """Pass remote stderr through, minus protocol lines, which go to events."""
+    fd, buf = stream.fileno(), b""
+    try:
+        while chunk := os.read(fd, 65536):
+            buf += chunk
+            *lines, buf = buf.split(b"\n")
+            for line in lines:
+                text, mark, proto = line.partition(MARK)
+                if text or not mark:
+                    write_stderr(text + b"\n")
+                if mark:
+                    name, _, val = proto.decode(errors="replace").partition(" ")
+                    events[name] = (val, time.monotonic())
+                    if name == "ready":
+                        ready.set()
+                    elif name == "exit":
+                        done.set()
+                    elif name == "slot":
+                        say(f"running on {peer}, slot {val}, after {time.monotonic() - go_at[0]:.1f}s waiting for it")
+                    elif name == "cleanup-failed":
+                        say(f".heavy-cleanup on {peer} exited {val}")
+            held = buf.find(MARK[:1])
+            write_stderr(buf if held < 0 else buf[:held])
+            buf = b"" if held < 0 else buf[held:]
+        write_stderr(buf)
+    finally:
+        ready.set()
+        done.set()
+
+
+def stop_remote(ssh, done):
+    """On a signal during the remote job, close ssh stdin so the peer kills the job group."""
+    while ssh.poll() is None and not done.is_set() and stop_signal is None:
+        time.sleep(0.2)
+    if ssh.poll() is None and not done.is_set():
+        close_stdin(ssh)
+        if not wait_until(lambda: ssh.poll() is not None, GRACE + 60, 0.2):
+            ssh.kill()
+
+
+def copy_back(out, stage_tree, real_root, peer, rsync_target, rsh):
+    """Copy back what the job made or updated; never overwrite .git."""
+    path = os.path.relpath(os.path.realpath(os.path.join(os.getcwd(), out)), real_root)
+    if path == ".." or path.startswith(".." + os.sep):
+        say(f"--out {out}: outside the worktree, skipped")
+        return
+    if path == ".git" or path.startswith(".git" + os.sep):
+        say(f"--out {out}: refusing to overwrite .git, skipped")
+        return
+    rc, stdout, stderr = run_rsync(["rsync", "-aRs", "--update", "--exclude=.git", "--out-format=%n", "-e", rsh,
+                                    f"{rsync_target}:{stage_tree}/./{path}", f"{real_root}/"], capture=True)
+    if rc == 23 and "No such file" in stderr:
+        say(f"--out {out}: not on {peer} after the job")
+    elif rc:
+        say(f"--out {out}: rsync {rc}: {stderr.strip()[-300:]}")
+    else:
+        files = [line for line in stdout.splitlines() if not line.endswith("/")]
+        say(f"--out {out}: copied back {len(files)} file(s)")
+
+
+def tailscale_peers():
+    """Online Linux workers as (label, host, ssh_host_keys), sorted by host."""
+    data = tailscale_status()
+    suffix = (data.get("MagicDNSSuffix") or "").strip(".")
+    peers = {}
+    for p in (data.get("Peer") or {}).values():
+        if not isinstance(p, dict) or not p.get("Online") or p.get("ShareeNode"):
+            continue
+        if (p.get("OS") or "").lower() != "linux" or not has_worker_tags(p):
+            continue
+        dns = (p.get("DNSName") or "").rstrip(".")
+        if dns and suffix and not dns.endswith("." + suffix):
+            continue
+        ips = p.get("TailscaleIPs") or []
+        host = dns or next((a for a in ips if ":" not in a), ips[0] if ips else "")
+        if not host or host.startswith("-") or any(c.isspace() for c in host):
+            continue
+        keys = [k for k in (p.get("sshHostKeys") or []) if isinstance(k, str) and "\n" not in k]
+        peers[host] = (p.get("HostName") or host, host, keys)
+    return [peers[h] for h in sorted(peers)]
+
+
+@contextlib.contextmanager
+def ssh_args_for(host, host_keys):
+    """Yield ssh argv, passing Tailscale-attested sshHostKeys via GlobalKnownHostsFile when present."""
+    if not host_keys:
+        yield list(SSH_ARGS)
+        return
+    tmp_dir = "/tmp" if any(c.isspace() for c in tempfile.gettempdir()) else None
+    fd, path = tempfile.mkstemp(prefix="heavy-kh-", dir=tmp_dir)
+    try:
+        with os.fdopen(fd, "w") as f:
+            for key in host_keys:
+                f.write(f"{host} {key}\n")
+        yield [*SSH_ARGS, "-o", f"GlobalKnownHostsFile={path}"]
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+
+
+def probe_peer(target, ssh_args):
+    try:
+        return subprocess.run([*ssh_args, target, "bash", "-l", "-s"], input=remote_script(mode="probe"),
+                              capture_output=True, timeout=CONNECT_TIMEOUT + 2).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def on_signal(signum, _frame):
+    global stop_signal
+    if stop_signal is None:
+        stop_signal = signum
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, usage="heavy [--allow-local] [--out PATH]... [--] COMMAND...",
+        epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", action="append", default=[], metavar="PATH",
+                        help="after a remote run, copy PATH (relative to here) back if created/updated; repeatable")
+    parser.add_argument("--allow-local", action="store_true",
+                        help="allow local fallback on a denying host if no worker can launch the job")
+    parser.add_argument("command", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    words = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not words:
+        parser.error("a command is required")
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, on_signal)
+    sandbox = os.environ.get("T3_SANDBOX") == "1"
+    if sandbox and not sandbox_is_worker():
+        return failed(SANDBOX_DENIED)
+    route_remote = not sandbox and os.environ.get("AGENT_HEAVY_JOBS") == "deny"
+    command = words[0] if len(words) == 1 else shlex.join(words)
+    root = git("rev-parse", "--show-toplevel")
+    if route_remote:
+        for label, host, host_keys in tailscale_peers():
+            if stop_signal is not None:
+                return 128 + stop_signal
+            target = f"agent@{host}"
+            with ssh_args_for(host, host_keys) as ssh_args:
+                eligible = probe_peer(target, ssh_args)
+                if stop_signal is not None:
+                    return 128 + stop_signal
+                if not eligible:
+                    continue
+                rc = run_remote(command, root, args.out, label, target, ssh_args)
+                if rc is DENIED:
+                    say(f"{label} stopped accepting heavy jobs before launch; skipping")
+                    continue
+                return rc
+        if stop_signal is not None:
+            return 128 + stop_signal
+        if not args.allow_local:
+            return failed("no eligible worker answered or remained available before launch")
+        say("no eligible worker available; running here with AGENT_HEAVY_JOBS lifted")
+        return run_local(command, root, args.out, lift_deny=True)
+    return run_local(command, root, args.out, sandbox=sandbox)
+
+
+if __name__ == "__main__":
+    rc = main()
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(OSError):
+            stream.flush()
+    os._exit(rc)
