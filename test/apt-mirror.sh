@@ -29,8 +29,8 @@ start_server() {
   echo "$port"
 }
 
-mkdir -p "$tmp/bad" "$tmp/good/ubuntu/dists/resolute-security"
-printf 'Origin: Ubuntu\n' >"$tmp/good/ubuntu/dists/resolute-security/InRelease"
+mkdir -p "$tmp/bad" "$tmp/good/ubuntu/dists/resolute/main/binary-amd64"
+printf 'Package: xxd\n' >"$tmp/good/ubuntu/dists/resolute/main/binary-amd64/Packages.xz"
 bad_port=$(start_server "$tmp/bad" "$tmp/bad.port")
 good_port=$(start_server "$tmp/good" "$tmp/good.port")
 bad_url="http://127.0.0.1:$bad_port/ubuntu"
@@ -68,7 +68,8 @@ grep -qx "URIs: $good_url" "$sources" || fail "configure didn't pick the healthy
 ! grep -q "$bad_url" "$sources" || fail "configure kept the 404 mirror"
 grep -q 'Acquire::Retries "3";' "$T3_SANDBOX_APT_CONF" || fail "missing Acquire::Retries"
 
-# 2. install fails over when the active mirror returns 404 / exit 100 and clears stale lists.
+# 2. install fails over when the active mirror returns 404 / exit 100 and clears stale lists,
+#    and also fails over when --download-only stalls past the download timeout.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/dpkg-query" <<'EOF'
 #!/usr/bin/env bash
@@ -93,6 +94,23 @@ PATH="$tmp/bin:$PATH" \
 grep -qx "URIs: $good_url" "$sources" || fail "install didn't switch to the healthy mirror"
 [[ ! -e $tmp/lists/stale_Packages && ! -e $tmp/lists/partial/half ]] || fail "stale apt lists weren't cleared"
 [[ -e $tmp/lists/lock ]] || fail "apt lists lock file was deleted"
+
+# 2b. install fails over when --download-only stalls (simulated throttled mirror).
+cat >"$tmp/bin/apt-get" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" --download-only "* ]] && grep -q "$bad_url" "$sources"; then
+  sleep 5
+fi
+exit 0
+EOF
+chmod +x "$tmp/bin/apt-get"
+sed -i "s|^URIs:.*|URIs: $bad_url|" "$sources"
+PATH="$tmp/bin:$PATH" \
+  T3_SANDBOX_APT_DOWNLOAD_TIMEOUT=1 \
+  T3_SANDBOX_APT_SOURCES="$sources" \
+  T3_SANDBOX_APT_MIRRORS="$bad_url,$good_url" \
+  bash "$repo/sandbox/apt.sh" install --if-missing -- xxd vim 2>/dev/null
+grep -qx "URIs: $good_url" "$sources" || fail "install didn't fail over from stalled download"
 
 # 3. --if-missing skips apt-get completely when all packages are already installed.
 cat >"$tmp/bin/dpkg-query" <<'EOF'

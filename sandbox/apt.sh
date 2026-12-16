@@ -132,17 +132,19 @@ fetch_probe() {
   fi
 }
 
-# Rank primary mirrors by latency against <codename>-security/InRelease so the
-# closest healthy mirror goes first; non-responding mirrors stay at the end.
+# Rank primary mirrors by real download speed against main/binary-<arch>/Packages.xz
+# (~1.5 MB): a 128 kB/s throttled mirror takes >11s and times out in 3s, while
+# an unthrottled mirror finishes in <0.3s. Non-responding mirrors stay last.
 rank_mirrors() {
-  local suite tmp i m pids=() results=() failed=()
-  suite="$(codename)-security"
+  local arch path tmp i m pids=() results=() failed=()
+  arch=$(dpkg --print-architecture 2>/dev/null || echo amd64)
+  path="dists/$(codename)/main/binary-$arch/Packages.xz"
   tmp=$(mktemp -d)
   for i in "${!primary_mirrors[@]}"; do
     m=${primary_mirrors[$i]%/}
     (
       start=$(date +%s%3N 2>/dev/null || echo 0)
-      if fetch_probe "$m/dists/$suite/InRelease" "$tmp/body-$i" && [[ -s $tmp/body-$i ]]; then
+      if fetch_probe "$m/$path" "$tmp/body-$i" && [[ -s $tmp/body-$i ]]; then
         end=$(date +%s%3N 2>/dev/null || echo 0)
         printf '%08d %s\n' "$((end - start))" "$m" >"$tmp/ok-$i"
       fi
@@ -241,7 +243,7 @@ install_pkgs() {
     try_mirrors=("" "" "")
   fi
 
-  local idx=0 mirror
+  local idx=0 mirror dl_timeout=${T3_SANDBOX_APT_DOWNLOAD_TIMEOUT:-90} dl_cmd=()
   for mirror in "${try_mirrors[@]}"; do
     idx=$((idx + 1))
     if [[ -n $mirror ]]; then
@@ -251,8 +253,16 @@ install_pkgs() {
       clear_lists
       echo "t3-sandbox: retrying apt${mirror:+ with mirror $mirror} (attempt $idx/${#try_mirrors[@]})..." >&2
     fi
-    if apt-get -o APT::Update::Error-Mode=any update -q &&
-      DEBIAN_FRONTEND=noninteractive apt-get install -y "${apt_opts[@]}" "${pkgs[@]}"; then
+    # Cap download time while fallback mirrors remain so a 128 kB/s throttled
+    # mirror fails over quickly; leave the last attempt uncapped for slow links.
+    # Splitting --download-only from --no-download keeps dpkg untouched on timeout.
+    dl_cmd=(env DEBIAN_FRONTEND=noninteractive apt-get install -y --download-only "${apt_opts[@]}" "${pkgs[@]}")
+    if ((idx < ${#try_mirrors[@]})); then
+      dl_cmd=(timeout "$dl_timeout" "${dl_cmd[@]}")
+    fi
+    if timeout 60 apt-get -o APT::Update::Error-Mode=any update -q &&
+      "${dl_cmd[@]}" &&
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download "${apt_opts[@]}" "${pkgs[@]}"; then
       return 0
     fi
     [[ -n $mirror ]] || sleep 3
