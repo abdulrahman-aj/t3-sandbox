@@ -67,7 +67,9 @@ else
   # upgrade.
   case $image in
     *debian* | *ubuntu*)
-      in_vm bash /root/t3-sandbox/sandbox/apt.sh configure
+      if [[ -n ${CI:-} ]]; then
+        in_vm install -D -m 0755 /root/t3-sandbox/test/ci-apt-get.sh /usr/local/bin/apt-get
+      fi
       install='apt-get update && apt-get install -y /root/t3-sandbox/packages/*.deb'
       reinstall='apt-get install -y --reinstall /root/t3-sandbox/packages/*.deb' ;;
     *fedora*)
@@ -143,7 +145,13 @@ link_ctl start t3-sandbox-link.service
 link_output=$(in_vm journalctl -b -q -o cat _UID="$link_uid" _SYSTEMD_USER_UNIT=t3-sandbox-link.service)
 [[ -z $link_output ]] || { echo "$link_output" >&2; exit 1; }
 
-in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+sandbox_image=images:ubuntu/26.04
+if [[ -n ${CI:-} ]]; then
+  in_vm bash /root/t3-sandbox/test/ci-apt-get.sh prepare-image ci-ubuntu
+  sandbox_image=ci-ubuntu
+fi
+in_vm bash "$share/host/create.sh" test-sandbox "$sandbox_image"
+[[ -z ${CI:-} ]] || in_vm incus image delete ci-ubuntu
 # An agent's shell has a pipe on stdin that never closes; snapshot must not
 # wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.
 in_vm bash -c 'timeout 60 env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe < <(sleep 600 </dev/null 2>/dev/null)'
@@ -269,7 +277,7 @@ fi
 # KVM: create.sh passed the devices in, and its own check passed. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.
-in_vm incus exec test-sandbox -- bash /usr/local/share/t3-sandbox/apt.sh install --if-missing -q --no-install-recommends -- qemu-system-x86 >/dev/null
+in_vm incus exec test-sandbox -- sh -c 'apt-get install -yq --no-install-recommends qemu-system-x86 >/dev/null'
 # Its arguments run a shell command, given last, as the agent user.
 vms_work() {
   "$@" '(sleep 2; echo quit) | qemu-system-x86_64 -accel kvm -m 64 -display none -monitor stdio >/dev/null'

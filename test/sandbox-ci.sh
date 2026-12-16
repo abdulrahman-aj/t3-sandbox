@@ -8,11 +8,28 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 name="t3s-sandbox-ci"
-t3s="$repo/bin/t3-sandbox"
+pkg_root=
+shopt -s nullglob
+debs=("$repo"/out/packages/*.deb)
+shopt -u nullglob
+if ((${#debs[@]} > 0)); then
+  pkg_root=$(mktemp -d)
+  dpkg-deb -x "${debs[0]}" "$pkg_root"
+  t3s="$pkg_root/usr/bin/t3-sandbox"
+  share="$pkg_root/usr/share/t3-sandbox"
+elif [[ -n ${CI:-} ]]; then
+  echo "missing built .deb in $repo/out/packages" >&2
+  exit 1
+else
+  t3s="$repo/bin/t3-sandbox"
+  share="$repo"
+fi
 export T3_SANDBOX_NAME=$name
 
 cleanup() {
   incus delete --force "$name" >/dev/null 2>&1 || true
+  incus image delete ci-ubuntu >/dev/null 2>&1 || true
+  [[ -z $pkg_root ]] || rm -rf "$pkg_root"
   rm -rf /opt/fake-opencode /tmp/cache-a /tmp/cache-b /tmp/cache-c /tmp/cache-doctor
 }
 trap cleanup EXIT
@@ -27,7 +44,9 @@ fail() { echo "FAIL $*" >&2; exit 1; }
 as_agent() { incus exec "$name" -- su - agent -c "$1"; }
 
 echo "== create sandbox"
-bash "$repo/host/create.sh" "$name" images:ubuntu/26.04
+bash "$repo/test/ci-apt-get.sh" prepare-image ci-ubuntu
+bash "$share/host/create.sh" "$name" ci-ubuntu
+incus image delete ci-ubuntu
 # An agent's shell has a pipe on stdin that never closes; snapshot must not wait on it.
 # shellcheck disable=SC2217 # keep sleep's stdin closed while holding stdout open
 timeout 60 "$t3s" snapshot probe < <(sleep 600 </dev/null 2>/dev/null)
@@ -58,12 +77,12 @@ done
 echo "== sign-ins and pair"
 all_agents=claude,codex,agy,opencode
 install -D -m 0755 "$repo/test/fake-opencode.sh" /opt/fake-opencode/opencode
-timeout 120 sudo bash "$repo/host/sign-ins.sh" "$name" "$all_agents" up "/opt/fake-opencode:$PATH" </dev/null
+timeout 120 sudo bash "$share/host/sign-ins.sh" "$name" "$all_agents" up "/opt/fake-opencode:$PATH" </dev/null
 as_agent 'opencode auth list | grep -q "OpenCode Go"'
-[[ $(timeout 120 bash "$repo/host/sign-ins.sh" "$name" "$all_agents" doctor </dev/null | wc -l) == 4 ]]
+[[ $(timeout 120 bash "$share/host/sign-ins.sh" "$name" "$all_agents" doctor </dev/null | wc -l) == 4 ]]
 as_agent "opencode auth logout 'OpenCode Go' cred_0testsandboxfakekey0000000 </dev/null >/dev/null &&
   mkdir -p ~/.t3/caches && echo '{\"auth\":{\"status\":\"authenticated\"}}' >~/.t3/caches/opencode.json"
-report=$(bash "$repo/host/sign-ins.sh" "$name" opencode doctor </dev/null)
+report=$(bash "$share/host/sign-ins.sh" "$name" opencode doctor </dev/null)
 [[ -n $report && $report != ok* ]] || fail "doctor reported OpenCode Go as: $report"
 
 incus file push "$repo/test/fake-tailscale.sh" "$name/tmp/fake-tailscale.sh"
@@ -91,9 +110,9 @@ echo "== worker choice"
 
 echo "== update checks"
 unreachable=(HTTPS_PROXY=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1)
-status() { env XDG_CACHE_HOME="/tmp/cache-$1" "${@:3}" bash "$repo/host/status.sh" "$name" "$2"; }
+status() { env XDG_CACHE_HOME="/tmp/cache-$1" "${@:3}" bash "$share/host/status.sh" "$name" "$2"; }
 update() { status "$@" | sed -n 's/^update=//p'; }
-doctor_infos() { env XDG_CACHE_HOME=/tmp/cache-doctor "${@:2}" bash "$repo/host/status.sh" "$name" "$1" doctor | grep -c '^info '; }
+doctor_infos() { env XDG_CACHE_HOME=/tmp/cache-doctor "${@:2}" bash "$share/host/status.sh" "$name" "$1" doctor | grep -c '^info '; }
 expect() { [[ $2 == "$3" ]] || fail "$1: got '$2', expected '$3'"; }
 incus config set "$name" user.t3-sandbox.version=999.9.0
 expect "installed but not applied" "$(update a 999.10.0)" up
@@ -109,7 +128,7 @@ expect "an unreachable GitHub" "$(update c 0.0.1 "${unreachable[@]}")" ''
 incus config set "$name" user.t3-sandbox.version=0.0.0
 expect "doctor, a newer release and one not applied" "$(doctor_infos 0.0.1)" 2
 expect "doctor, an unreachable GitHub" "$(doctor_infos 0.0.1 "${unreachable[@]}")" 1
-out=$(bash "$repo/host/doctor.sh" no-sandbox claude 0.0.1 2>&1) && fail "doctor passed with no sandbox"
+out=$(bash "$share/host/doctor.sh" no-sandbox claude 0.0.1 2>&1) && fail "doctor passed with no sandbox"
 [[ $out == info* && $out == *FAIL* ]] || fail "doctor with no sandbox printed: $out"
 
 echo "== outdated opencode and agent subset"
@@ -119,15 +138,18 @@ if ! as_agent 'mise uninstall --all opencode && mise use -g opencode@1.19.6 &&
   as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' >/dev/null; then
   fail "couldn't set up an OpenCode that doctor's check fails on"
 fi
-bash "$repo/host/create.sh" "$name" images:ubuntu/26.04 '' '' '' claude,opencode
+bash "$share/host/create.sh" "$name" images:ubuntu/26.04 '' '' '' claude,opencode
 as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' || fail "up didn't update an outdated OpenCode"
 as_agent 'claude --version && opencode --version && ! codex --version && ! agy --version' >/dev/null 2>&1
-[[ $(bash "$repo/host/sign-ins.sh" "$name" claude,opencode doctor </dev/null | wc -l) == 2 ]]
+[[ $(bash "$share/host/sign-ins.sh" "$name" claude,opencode doctor </dev/null | wc -l) == 2 ]]
 
 echo "== apt 404 failover"
 # Exercise real Ubuntu apt-get failing over when the active mirror returns 404.
+# Fail if tree is already installed so this always forces a real download.
 # shellcheck disable=SC2016 # expanded in the sandbox
 incus exec "$name" -- bash -euo pipefail -c '
+  ! command -v tree >/dev/null
+  apt-get clean
   empty=$(mktemp -d)
   python3 -m http.server 18080 --bind 127.0.0.1 --directory "$empty" >/dev/null 2>&1 &
   srv=$!
@@ -140,8 +162,8 @@ incus exec "$name" -- bash -euo pipefail -c '
     mv /etc/apt/sources.list.new /etc/apt/sources.list
   fi
   T3_SANDBOX_APT_MIRRORS="http://127.0.0.1:18080/ubuntu,http://us-west-2.ec2.archive.ubuntu.com/ubuntu,http://azure.archive.ubuntu.com/ubuntu,http://archive.ubuntu.com/ubuntu" \
-    bash /usr/local/share/t3-sandbox/apt.sh install --if-missing -q --no-install-recommends -- ed
-  command -v ed >/dev/null
+    apt-get install -yq --no-install-recommends tree
+  command -v tree >/dev/null && tree --version >/dev/null
 '
 
 echo "== desktop"

@@ -11,9 +11,16 @@ on:
 permissions:
   contents: read
 
-# Releases queue one at a time, so two tags can't deploy at once.
+# Releases queue one at a time, so two tags can't deploy at once. Ignored
+# label events get a per-run group so adding an unrelated label doesn't
+# cancel an active PR run while its own jobs skip.
 concurrency:
-  group: packages-${{ startsWith(github.ref, 'refs/tags/v') && 'release' || github.ref }}
+  group: >-
+    ${{
+      startsWith(github.ref, 'refs/tags/v') && 'packages-release'
+      || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci') && format('packages-ignored-label-{0}', github.run_id)
+      || format('packages-{0}', github.ref)
+    }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
@@ -60,12 +67,10 @@ jobs:
         run: |
           code=true
           full=true
-          if [ -n "$BASE" ]; then
+          if [ -n "$BASE" ] && [ "$FULL_LABEL" != "true" ]; then
             files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)
             printf '%s\n' "$files" | grep -qvE '^(docs/.*|README\.md|TODO\.md|LICENSE|windows/.*|test/windows-.*|\.github/workflows/windows\.yml|release/.*|test/repo-install\.sh|\.github/workflows/repos\.yml)$' || code=false
-            if [ "$FULL_LABEL" != "true" ]; then
-              printf '%s\n' "$files" | grep -qE '^(nfpm\.yaml|package/.*|Makefile|nix/.*|flake\.(nix|lock)|host/(setup|uninstall|upgrade|migrate-storage|stay-awake)\.sh|host/(preseed\.json|acl\.yaml|profile\.yaml)|test/(host-setup\.sh|nixos-host\.nix|ci-incus\.sh)|\.github/workflows/packages\.yml)$' || full=false
-            fi
+            printf '%s\n' "$files" | grep -qE '^(nfpm\.yaml|package/.*|Makefile|nix/.*|flake\.(nix|lock)|host/(create|limits|setup|uninstall|upgrade|migrate-storage|stay-awake)\.sh|host/(preseed\.json|acl\.yaml|profile\.yaml)|test/(host-setup\.sh|nixos-host\.nix|ci-incus\.sh|ci-apt-get\.sh)|\.github/workflows/packages\.yml)$' || full=false
           fi
           if [ "$full" = "true" ]; then
             # Two jobs on a btrfs /var/lib, as Fedora and many Arch installs
@@ -113,6 +118,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: packages-${{ github.sha }}
+          path: out/packages
       - id: week
         run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -123,7 +132,7 @@ jobs:
       - name: Set up Incus with KVM
         run: bash test/ci-incus.sh
       - name: Check sandbox provisioning, toolbox, sign-ins, desktop and apt failover
-        run: sudo bash test/sandbox-ci.sh
+        run: sudo CI=1 bash test/sandbox-ci.sh
 
   # Host-distro integration tests in throwaway VMs, in parallel. GitHub's
   # runners fetch the sandbox's ~500 MB of tools far faster than a home
@@ -158,7 +167,7 @@ jobs:
       - name: Set up Incus with KVM
         run: bash test/ci-incus.sh
       - name: Check package setup, user units and host integration
-        run: sudo HOST_ONLY=1 bash test/host-setup.sh "${{ matrix.target.image }}" ${{ matrix.target.args }}
+        run: sudo CI=1 HOST_ONLY=1 bash test/host-setup.sh "${{ matrix.target.image }}" ${{ matrix.target.args }}
 
   # The only job with the signing key, and it waits for a reviewer other than
   # the tag's pusher (the `release` environment).

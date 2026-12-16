@@ -16,6 +16,7 @@ sudo udevadm trigger --name-match=kvm
 # cache doesn't grow with each update.
 debs=$HOME/.cache/ci-apt
 mkdir -p "$debs/partial"
+sudo bash "$(dirname "$0")/ci-apt-get.sh" configure
 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
 install() {
   sudo apt-get install -yq -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \

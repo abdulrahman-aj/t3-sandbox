@@ -70,10 +70,6 @@ usermod -aG incus-admin "$user"
 # btrfs quota, which must be enabled for the whole filesystem and doesn't
 # count data that only snapshots keep.
 if ! incus storage show default >/dev/null 2>&1; then
-  # On a btrfs host, mark the disks directory nocow before Incus creates the
-  # loop image, so the host doesn't double-CoW writes the pool's own btrfs
-  # already CoWs. Harmless on non-btrfs filesystems.
-  [[ ! -d /var/lib/incus/disks ]] || chattr +C /var/lib/incus/disks 2>/dev/null || true
   incus storage create default btrfs size="$pool_size" </dev/null
 fi
 # Preseeding an initialised daemon would try to recreate the bridge. JSON so

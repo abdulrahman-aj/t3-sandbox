@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# sandbox/apt.sh picks a healthy mirror when one returns 404, fails over and
-# clears stale lists when apt-get fails on the active mirror, skips apt-get
-# when packages are already installed, and leaves custom user mirrors alone.
+# test/ci-apt-get.sh picks a healthy mirror over a 404 mirror, fails over and
+# clears stale lists when apt-get fails or stalls on the active mirror, handles
+# both DEB822 and legacy sources.list, passes other subcommands through, and
+# leaves custom non-Ubuntu mirrors untouched.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,32 +16,69 @@ trap cleanup EXIT
 
 fail() { echo "FAIL $*" >&2; exit 1; }
 
-# Start a local HTTP server serving $1 on a free port, printing the port.
+# Start a local HTTP server serving $1 on a free port, setting server_port.
+# Runs in the parent shell so cleanup's trap kills every server on exit.
 start_server() {
-  local dir=$1 log=$2 port=
+  local dir=$1 log=$2
+  server_port=
   python3 "$repo/test/mirror-server.py" "$dir" >"$log" 2>&1 &
   pids+=($!)
   for _ in $(seq 50); do
-    port=$(sed -n 's/^port //p' "$log")
-    [[ -n $port ]] && break
+    server_port=$(sed -n 's/^port //p' "$log")
+    [[ -n $server_port ]] && return 0
     sleep 0.1
   done
-  [[ -n $port ]] || fail "server for $dir didn't start"
-  echo "$port"
+  fail "server for $dir didn't start"
 }
 
-mkdir -p "$tmp/bad" "$tmp/good/ubuntu/dists/resolute/main/binary-amd64"
+mkdir -p "$tmp/bad" \
+  "$tmp/good/ubuntu/dists/resolute/main/binary-amd64" \
+  "$tmp/custom/ubuntu/dists/resolute/main/binary-amd64"
 printf 'Package: xxd\n' >"$tmp/good/ubuntu/dists/resolute/main/binary-amd64/Packages.xz"
-bad_port=$(start_server "$tmp/bad" "$tmp/bad.port")
-good_port=$(start_server "$tmp/good" "$tmp/good.port")
-bad_url="http://127.0.0.1:$bad_port/ubuntu"
-good_url="http://127.0.0.1:$good_port/ubuntu"
+printf 'Package: xxd\n' >"$tmp/custom/ubuntu/dists/resolute/main/binary-amd64/Packages.xz"
+printf 'custom\n' >"$tmp/custom/ubuntu/custom-ok"
+
+start_server "$tmp/bad" "$tmp/bad.port"
+bad_url="http://127.0.0.1:$server_port/ubuntu"
+start_server "$tmp/good" "$tmp/good.port"
+good_url="http://127.0.0.1:$server_port/ubuntu"
+start_server "$tmp/custom" "$tmp/custom.port"
+custom_url="http://127.0.0.1:$server_port/ubuntu"
 
 printf 'VERSION_CODENAME=resolute\n' >"$tmp/os-release"
 export T3_SANDBOX_OS_RELEASE="$tmp/os-release"
-export T3_SANDBOX_APT_CONF="$tmp/apt.conf.d/99t3-sandbox"
+export T3_SANDBOX_APT_CONF="$tmp/apt.conf.d/99ci-retries"
 export T3_SANDBOX_APT_LISTS="$tmp/lists"
-mkdir -p "$tmp/lists/partial"
+mkdir -p "$tmp/lists/partial" "$tmp/bin"
+
+# Stub apt-get that fetches Packages.xz from every configured source URI.
+cat >"$tmp/bin/real-apt" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+path=${FAKE_APT_PATH:-dists/resolute/main/binary-amd64/Packages.xz}
+if [[ $T3_SANDBOX_APT_SOURCES == *.sources ]]; then
+  uris=$(sed -n 's/^[[:space:]]*URIs:[[:space:]]*//p' "$T3_SANDBOX_APT_SOURCES")
+else
+  uris=$(awk '/^[[:space:]]*deb(-src)?[[:space:]]/ { for (i = 2; i <= NF; i++) if ($i ~ /^https?:\/\//) { print $i; break } }' "$T3_SANDBOX_APT_SOURCES")
+fi
+[[ -n $uris ]] || exit 100
+for u in $uris; do
+  curl -fsS --max-time 2 "${u%/}/$path" >/dev/null || exit 100
+done
+EOF
+
+# Stub apt-get that stalls during --download-only when a configured URI fails.
+cat >"$tmp/bin/real-apt-stall" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ " $* " == *" --download-only "* ]]; then
+  uris=$(sed -n 's/^[[:space:]]*URIs:[[:space:]]*//p' "$T3_SANDBOX_APT_SOURCES")
+  for u in $uris; do
+    curl -fsS --max-time 2 "${u%/}/dists/resolute/main/binary-amd64/Packages.xz" >/dev/null || sleep 5
+  done
+fi
+EOF
+chmod +x "$tmp/bin/real-apt" "$tmp/bin/real-apt-stall"
 
 write_stock_sources() {
   cat >"$1" <<'EOF'
@@ -58,76 +96,35 @@ Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
 }
 
-# 1. configure probes mirrors in parallel and picks the healthy one over a 404 mirror.
+# 1. configure selects a healthy mirror over a 404 mirror.
 sources=$tmp/ubuntu.sources
 write_stock_sources "$sources"
 T3_SANDBOX_APT_SOURCES="$sources" \
   T3_SANDBOX_APT_MIRRORS="$bad_url,$good_url" \
-  bash "$repo/sandbox/apt.sh" configure
-grep -qx "URIs: $good_url" "$sources" || fail "configure didn't pick the healthy mirror: $(cat "$sources")"
-! grep -q "$bad_url" "$sources" || fail "configure kept the 404 mirror"
-grep -q 'Acquire::Retries "3";' "$T3_SANDBOX_APT_CONF" || fail "missing Acquire::Retries"
+  bash "$repo/test/ci-apt-get.sh" configure 2>/dev/null
+T3_SANDBOX_APT_SOURCES="$sources" "$tmp/bin/real-apt" || fail "configure didn't select a healthy mirror"
 
-# 2. install fails over when the active mirror returns 404 / exit 100 and clears stale lists,
-#    and also fails over when --download-only stalls past the download timeout.
-mkdir -p "$tmp/bin"
-cat >"$tmp/bin/dpkg-query" <<'EOF'
-#!/usr/bin/env bash
-exit 1
-EOF
-cat >"$tmp/bin/apt-get" <<EOF
-#!/usr/bin/env bash
-if grep -q "$bad_url" "$sources"; then
-  echo "E: Failed to fetch $bad_url/pool/main/v/vim/xxd.deb  404  Not Found" >&2
-  exit 100
-fi
-exit 0
-EOF
-chmod +x "$tmp/bin/dpkg-query" "$tmp/bin/apt-get"
-
+# 2. install fails over from a 404 mirror, handles options before `install`, and clears stale lists.
 sed -i "s|^URIs:.*|URIs: $bad_url|" "$sources"
 touch "$tmp/lists/stale_Packages" "$tmp/lists/lock" "$tmp/lists/partial/half"
-PATH="$tmp/bin:$PATH" \
+T3_SANDBOX_REAL_APT="$tmp/bin/real-apt" \
   T3_SANDBOX_APT_SOURCES="$sources" \
   T3_SANDBOX_APT_MIRRORS="$bad_url,$good_url" \
-  bash "$repo/sandbox/apt.sh" install --if-missing -- xxd vim 2>/dev/null
-grep -qx "URIs: $good_url" "$sources" || fail "install didn't switch to the healthy mirror"
+  bash "$repo/test/ci-apt-get.sh" -o DPkg::Lock::Timeout=600 install -yq --no-install-recommends xxd vim 2>/dev/null ||
+  fail "install didn't fail over from a 404 mirror"
 [[ ! -e $tmp/lists/stale_Packages && ! -e $tmp/lists/partial/half ]] || fail "stale apt lists weren't cleared"
 [[ -e $tmp/lists/lock ]] || fail "apt lists lock file was deleted"
 
-# 2b. install fails over when --download-only stalls (simulated throttled mirror).
-cat >"$tmp/bin/apt-get" <<EOF
-#!/usr/bin/env bash
-if [[ " \$* " == *" --download-only "* ]] && grep -q "$bad_url" "$sources"; then
-  sleep 5
-fi
-exit 0
-EOF
-chmod +x "$tmp/bin/apt-get"
+# 3. install fails over when --download-only stalls past the download timeout.
 sed -i "s|^URIs:.*|URIs: $bad_url|" "$sources"
-PATH="$tmp/bin:$PATH" \
+T3_SANDBOX_REAL_APT="$tmp/bin/real-apt-stall" \
   T3_SANDBOX_APT_DOWNLOAD_TIMEOUT=1 \
   T3_SANDBOX_APT_SOURCES="$sources" \
   T3_SANDBOX_APT_MIRRORS="$bad_url,$good_url" \
-  bash "$repo/sandbox/apt.sh" install --if-missing -- xxd vim 2>/dev/null
-grep -qx "URIs: $good_url" "$sources" || fail "install didn't fail over from stalled download"
+  bash "$repo/test/ci-apt-get.sh" install -yq xxd vim 2>/dev/null ||
+  fail "install didn't fail over from a stalled download"
 
-# 3. --if-missing skips apt-get completely when all packages are already installed.
-cat >"$tmp/bin/dpkg-query" <<'EOF'
-#!/usr/bin/env bash
-printf 'installed\ninstalled\n'
-EOF
-cat >"$tmp/bin/apt-get" <<'EOF'
-#!/usr/bin/env bash
-echo "apt-get should not run when all packages are installed" >&2
-exit 1
-EOF
-chmod +x "$tmp/bin/dpkg-query" "$tmp/bin/apt-get"
-PATH="$tmp/bin:$PATH" \
-  T3_SANDBOX_APT_SOURCES="$sources" \
-  bash "$repo/sandbox/apt.sh" install --if-missing -- xxd vim
-
-# 4. Legacy one-line /etc/apt/sources.list format (used by linuxcontainers images).
+# 4. Legacy one-line /etc/apt/sources.list format works end-to-end.
 legacy=$tmp/sources.list
 cat >"$legacy" <<'EOF'
 # comment line
@@ -135,23 +132,28 @@ deb http://archive.ubuntu.com/ubuntu resolute main restricted universe multivers
 deb http://archive.ubuntu.com/ubuntu resolute-updates main restricted universe multiverse
 deb http://security.ubuntu.com/ubuntu resolute-security main restricted universe multiverse
 EOF
-T3_SANDBOX_APT_SOURCES="$legacy" \
+T3_SANDBOX_REAL_APT="$tmp/bin/real-apt" \
+  T3_SANDBOX_APT_SOURCES="$legacy" \
   T3_SANDBOX_APT_MIRRORS="$bad_url,$good_url" \
-  bash "$repo/sandbox/apt.sh" configure 2>/dev/null
-grep -qx "deb $good_url resolute main restricted universe multiverse" "$legacy" ||
-  fail "configure didn't rewrite legacy sources.list: $(cat "$legacy")"
-! grep -q "security.ubuntu.com" "$legacy" || fail "configure kept security.ubuntu.com in sources.list"
+  bash "$repo/test/ci-apt-get.sh" update -q 2>/dev/null ||
+  fail "update failed on legacy sources.list"
 
-# 5. Custom non-Ubuntu user mirrors are never overwritten by configure.
-cat >"$sources" <<'EOF'
+# 5. Custom non-Ubuntu mirrors are untouched by configure.
+cat >"$sources" <<EOF
 Types: deb
-URIs: http://apt.corp.example/ubuntu
+URIs: $custom_url
 Suites: resolute resolute-security
 Components: main
 EOF
 T3_SANDBOX_APT_SOURCES="$sources" \
   T3_SANDBOX_APT_MIRRORS="$bad_url,$good_url" \
-  bash "$repo/sandbox/apt.sh" configure
-grep -qx 'URIs: http://apt.corp.example/ubuntu' "$sources" || fail "configure overwrote a custom mirror"
+  bash "$repo/test/ci-apt-get.sh" configure 2>/dev/null
+T3_SANDBOX_APT_SOURCES="$sources" FAKE_APT_PATH=custom-ok "$tmp/bin/real-apt" ||
+  fail "configure overwrote a custom mirror"
+
+# 6. Non-update/install subcommands pass straight through.
+T3_SANDBOX_REAL_APT="$tmp/bin/real-apt" \
+  T3_SANDBOX_APT_SOURCES="$sources" \
+  bash "$repo/test/ci-apt-get.sh" clean || fail "clean didn't pass through"
 
 echo apt-mirror-ok

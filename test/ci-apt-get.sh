@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
-# Configure Ubuntu apt mirrors and install packages with mirror failover.
-# Ubuntu's default security.ubuntu.com round-robin backends lag behind archive
-# syncs (returning 404 or "File has unexpected size"), and archive.ubuntu.com
-# throttles some networks to under 100 kB/s. Probing picks the fastest healthy
-# mirror for all suites; on failure, install clears stale lists and retries on
-# the next mirror. Supports both DEB822 (/etc/apt/sources.list.d/ubuntu.sources)
-# and legacy one-line (/etc/apt/sources.list, used by linuxcontainers images).
+# CI-only Ubuntu apt wrapper and mirror helper. Never packaged or shipped to
+# users; installed as /usr/local/bin/apt-get inside disposable CI sandboxes
+# (via `prepare-image`) and used on Ubuntu CI host VMs (via `configure`).
+#
+# Probes full Ubuntu archive mirrors on Packages.xz (~1.5 MB, 3s timeout) so
+# 128 kB/s throttled or 404 mirrors are skipped, and fails over across mirrors
+# (clearing stale lists) when `apt-get update` or `apt-get install` fails or
+# stalls mid-download.
 #
 # Usage:
-#   apt.sh configure
-#   apt.sh install [--if-missing] [APT_GET_OPT...] -- PKG...
+#   ci-apt-get.sh prepare-image [ALIAS]   (on an Incus host: build CI sandbox image)
+#   ci-apt-get.sh configure               (write retries + pick fastest Ubuntu mirror)
+#   apt-get [ARGS...]                     (when invoked as /usr/local/bin/apt-get)
 set -euo pipefail
 
-conf=${T3_SANDBOX_APT_CONF:-/etc/apt/apt.conf.d/99t3-sandbox}
+real_apt=${T3_SANDBOX_REAL_APT:-/usr/bin/apt-get}
+conf=${T3_SANDBOX_APT_CONF:-/etc/apt/apt.conf.d/99ci-retries}
 lists_dir=${T3_SANDBOX_APT_LISTS:-/var/lib/apt/lists}
 os_release=${T3_SANDBOX_OS_RELEASE:-/etc/os-release}
 
-# Auto-detect the active Ubuntu sources file unless overridden for tests.
 sources=${T3_SANDBOX_APT_SOURCES:-}
 if [[ -z $sources ]]; then
   if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
@@ -26,10 +28,6 @@ if [[ -z $sources ]]; then
   fi
 fi
 
-# Full Ubuntu archive mirrors that serve all suites including -security, so
-# main, updates and security stay on one consistent mirror. Cloud regional
-# mirrors sit inside Azure and AWS (where GitHub runners run) and win the
-# latency probe automatically; security.ubuntu.com stays last as a fallback.
 primary_mirrors=(
   http://azure.archive.ubuntu.com/ubuntu
   http://us-west-2.ec2.archive.ubuntu.com/ubuntu
@@ -44,7 +42,6 @@ if [[ -n ${T3_SANDBOX_APT_MIRRORS:-} ]]; then
   read -r -a primary_mirrors <<<"${T3_SANDBOX_APT_MIRRORS//,/ }"
   fallback_mirrors=()
 fi
-
 all_mirrors=("${primary_mirrors[@]}" "${fallback_mirrors[@]}")
 
 write_apt_conf() {
@@ -58,9 +55,7 @@ Acquire::https::Timeout "30";
 EOF
 }
 
-is_deb822() {
-  [[ $sources == *.sources ]]
-}
+is_deb822() { [[ $sources == *.sources ]]; }
 
 list_uris() {
   if is_deb822; then
@@ -72,8 +67,6 @@ list_uris() {
   fi
 }
 
-# Only manage the sources file when every URI in it is one of Ubuntu's default
-# or managed mirrors, so a user's custom mirror stays untouched.
 is_managed_sources() {
   local uri known matched
   [[ -n $sources && -f $sources ]] || return 1
@@ -93,9 +86,7 @@ is_managed_sources() {
   done
 }
 
-current_uris() {
-  list_uris | sed 's:/*$::' | sort -u
-}
+current_uris() { list_uris | sed 's:/*$::' | sort -u; }
 
 set_mirror() {
   local mirror=${1%/} tmp
@@ -132,9 +123,8 @@ fetch_probe() {
   fi
 }
 
-# Rank primary mirrors by real download speed against main/binary-<arch>/Packages.xz
-# (~1.5 MB): a 128 kB/s throttled mirror takes >11s and times out in 3s, while
-# an unthrottled mirror finishes in <0.3s. Non-responding mirrors stay last.
+# Rank primary mirrors by real download speed against Packages.xz (~1.5 MB):
+# a 128 kB/s throttled mirror takes >11s and times out in 3s.
 rank_mirrors() {
   local arch path tmp i m pids=() results=() failed=()
   arch=$(dpkg --print-architecture 2>/dev/null || echo amd64)
@@ -184,7 +174,6 @@ clear_lists() {
 configure() {
   write_apt_conf
   is_managed_sources || return 0
-  # Already pinned to a single non-security mirror from a previous run.
   local uris=()
   mapfile -t uris < <(current_uris)
   if ((${#uris[@]} == 1)) && [[ ${uris[0]} != "http://security.ubuntu.com/ubuntu" ]]; then
@@ -194,41 +183,16 @@ configure() {
   mapfile -t ranked < <(rank_mirrors)
   if ((${#ranked[@]} > 0)); then
     set_mirror "${ranked[0]}"
-    echo "t3-sandbox: using apt mirror ${ranked[0]} ($sources)" >&2
+    echo "ci-apt: using mirror ${ranked[0]} ($sources)" >&2
   fi
 }
 
-install_pkgs() {
-  local if_missing=0 apt_opts=() pkgs=() seen_sep=0
-  while (($#)); do
-    if ((seen_sep)); then
-      pkgs+=("$1")
-    else
-      case $1 in
-        --if-missing) if_missing=1 ;;
-        --) seen_sep=1 ;;
-        *) apt_opts+=("$1") ;;
-      esac
-    fi
-    shift
-  done
-  ((${#pkgs[@]} > 0)) || return 0
-
-  if ((if_missing)); then
-    local installed
-    installed=$(dpkg-query -W -f '${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -cx installed || true)
-    ((installed == ${#pkgs[@]})) && return 0
-  fi
-
-  write_apt_conf
-
-  local try_mirrors=()
+build_try_mirrors() {
+  try_mirrors=()
   if is_managed_sources; then
     local current=() ranked=() m
     mapfile -t current < <(current_uris)
     if ((${#current[@]} == 1)) && [[ ${current[0]} != "http://security.ubuntu.com/ubuntu" ]]; then
-      # Already configured to a single healthy mirror; try it first without re-probing,
-      # and fall back to the remaining mirrors if it fails.
       try_mirrors+=("${current[0]}")
       for m in "${all_mirrors[@]}"; do
         m=${m%/}
@@ -239,30 +203,26 @@ install_pkgs() {
       try_mirrors=("${ranked[@]}")
     fi
   else
-    # Custom user sources: keep them untouched, just retry transient failures.
     try_mirrors=("" "" "")
   fi
+}
 
-  local idx=0 mirror dl_timeout=${T3_SANDBOX_APT_DOWNLOAD_TIMEOUT:-90} dl_cmd=()
+run_update() {
+  configure
+  build_try_mirrors
+  local idx=0 mirror cmd=()
   for mirror in "${try_mirrors[@]}"; do
     idx=$((idx + 1))
-    if [[ -n $mirror ]]; then
-      set_mirror "$mirror"
-    fi
+    [[ -z $mirror ]] || set_mirror "$mirror"
     if ((idx > 1)); then
       clear_lists
-      echo "t3-sandbox: retrying apt${mirror:+ with mirror $mirror} (attempt $idx/${#try_mirrors[@]})..." >&2
+      echo "ci-apt: retrying apt-get update${mirror:+ with $mirror} ($idx/${#try_mirrors[@]})..." >&2
     fi
-    # Cap download time while fallback mirrors remain so a 128 kB/s throttled
-    # mirror fails over quickly; leave the last attempt uncapped for slow links.
-    # Splitting --download-only from --no-download keeps dpkg untouched on timeout.
-    dl_cmd=(env DEBIAN_FRONTEND=noninteractive apt-get install -y --download-only "${apt_opts[@]}" "${pkgs[@]}")
+    cmd=("$real_apt" -o APT::Update::Error-Mode=any "$@")
     if ((idx < ${#try_mirrors[@]})); then
-      dl_cmd=(timeout "$dl_timeout" "${dl_cmd[@]}")
+      cmd=(timeout 60 "${cmd[@]}")
     fi
-    if timeout 60 apt-get -o APT::Update::Error-Mode=any update -q &&
-      "${dl_cmd[@]}" &&
-      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download "${apt_opts[@]}" "${pkgs[@]}"; then
+    if "${cmd[@]}"; then
       return 0
     fi
     [[ -n $mirror ]] || sleep 3
@@ -270,11 +230,75 @@ install_pkgs() {
   return 1
 }
 
+run_install() {
+  configure
+  build_try_mirrors
+  local split=1 arg
+  for arg in "$@"; do
+    case $arg in
+      -d | --download-only | --no-download | -s | --simulate | --just-print | --dry-run) split=0 ;;
+    esac
+  done
+  local idx=0 mirror dl_timeout=${T3_SANDBOX_APT_DOWNLOAD_TIMEOUT:-90} dl_cmd=() upd_cmd=()
+  for mirror in "${try_mirrors[@]}"; do
+    idx=$((idx + 1))
+    [[ -z $mirror ]] || set_mirror "$mirror"
+    if ((idx > 1)); then
+      clear_lists
+      echo "ci-apt: retrying apt-get install${mirror:+ with $mirror} ($idx/${#try_mirrors[@]})..." >&2
+      upd_cmd=("$real_apt" -o APT::Update::Error-Mode=any update -q)
+      if ((idx < ${#try_mirrors[@]})); then
+        upd_cmd=(timeout 60 "${upd_cmd[@]}")
+      fi
+      "${upd_cmd[@]}" || continue
+    fi
+    if ((split)); then
+      dl_cmd=("$real_apt" --download-only "$@")
+      if ((idx < ${#try_mirrors[@]})); then
+        dl_cmd=(timeout "$dl_timeout" "${dl_cmd[@]}")
+      fi
+      if "${dl_cmd[@]}" && "$real_apt" --no-download "$@"; then
+        return 0
+      fi
+    else
+      if "$real_apt" "$@"; then
+        return 0
+      fi
+    fi
+    [[ -n $mirror ]] || sleep 3
+  done
+  return 1
+}
+
+prepare_image() {
+  local alias=${1:-ci-ubuntu} prep="ci-apt-prep-$$"
+  incus image delete "$alias" >/dev/null 2>&1 || true
+  incus init images:ubuntu/26.04 "$prep" </dev/null
+  trap 'incus delete --force "$prep" >/dev/null 2>&1 || true' EXIT
+  incus file push --create-dirs --mode=0755 "$0" "$prep/usr/local/bin/apt-get" </dev/null
+  incus publish "$prep" --alias "$alias" --compression=none </dev/null
+}
+
+parse_subcmd() {
+  while (($#)); do
+    case $1 in
+      update | install) echo "$1"; return ;;
+      -o | --option | -c | --config-file | -t | --target-release | -a | --host-architecture)
+        shift 2 || break ;;
+      -*) shift ;;
+      *) break ;;
+    esac
+  done
+}
+
 case ${1:-} in
+  prepare-image) shift; prepare_image "$@" ;;
   configure) configure ;;
-  install) shift; install_pkgs "$@" ;;
   *)
-    echo "usage: apt.sh configure | install [--if-missing] [APT_GET_OPT...] -- PKG..." >&2
-    exit 2
+    case $(parse_subcmd "$@") in
+      update) run_update "$@" ;;
+      install) run_install "$@" ;;
+      *) exec "$real_apt" "$@" ;;
+    esac
     ;;
 esac
