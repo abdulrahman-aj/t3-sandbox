@@ -115,7 +115,7 @@ fi
 # an interrupted or failed one is retried without waiting for a new commit.
 rev=$(g rev-parse HEAD)
 if [[ $(cat "$state/agent-config-installed" 2>/dev/null) != "$rev" ]]; then
-  if ! make -C "$clone" install >&2; then
+  if ! T3_SANDBOX=1 make -C "$clone" install >&2; then
     note "make install failed at ${rev:0:12}; the next refresh tries again"
     exit 0
   fi

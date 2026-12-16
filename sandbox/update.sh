@@ -20,9 +20,9 @@ done
 "${apt[@]}" -o Dpkg::Options::=--force-confold full-upgrade
 "${apt[@]}" autoremove
 
-# mise.toml asks for "latest" (node "lts"), so upgrade moves each to the
-# newest. mise skips releases younger than a day, so a bad one has a day to
-# be pulled. Agent processes already running keep their version until they
+# mise upgrade respects pins and skips releases younger than a day so a
+# bad one can be pulled. Codex opts out of the delay in provision-user.sh.
+# Agent processes already running keep their version until they
 # exit; new ones get the new version. mise upgrade deletes old versions only
 # after a grace period, so running agents keep theirs.
 # `t3 update --yes` restarts T3 only when there's a new version. A thread

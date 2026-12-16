@@ -31,19 +31,29 @@ done
 # The chosen agent CLIs, plus uv for Python projects and yq for YAML.
 # mise's yq is mikefarah's jq-like one, not Ubuntu's Python wrapper of the
 # same name. Agents can add more with `mise use -g`, and pin versions there.
-# Only what mise.toml lacks goes through `mise use`, which would rewrite a
-# pin (opencode = "2.3.0") to the version it's given.
-# Retried because mise checks some tools' signatures against Sigstore, whose
-# TUF CDN sometimes fails a request; verification stays on, and a lasting
-# failure still stops provisioning after the third try.
-tools=(node@lts "${agents[@]}" uv yq)
+# GitHub release downloads can crawl on some routes. Use npm for Codex
+# and skip the release delay so new models are available the day they ship.
+codex_tool=npm:@openai/codex
+agent_tools=("${agents[@]/codex/$codex_tool}")
+tools=(node "${agent_tools[@]}" uv yq)
+config=$HOME/.config/mise/config.toml
+# Only add missing tools so `mise use` leaves pins alone. Keep the keys
+# separate from install specs because the npm scope itself contains an @.
 configured=$(mise ls --global --json | jq -r 'keys[]')
 new=()
 for tool in "${tools[@]}"; do
-  grep -qx "${tool%@*}" <<<"$configured" || new+=("$tool")
+  grep -Fxq "$tool" <<<"$configured" && continue
+  case $tool in
+    node) new+=(node@lts) ;;
+    "$codex_tool") new+=("${codex_tool}[minimum_release_age=0s]@latest") ;;
+    *) new+=("$tool") ;;
+  esac
 done
+# Retried because mise checks some tools' signatures against Sigstore, whose
+# TUF CDN sometimes fails a request; verification stays on, and a lasting
+# failure still stops provisioning after the third try.
 for try in 1 2 3; do
-  ((${#new[@]} == 0)) || mise use -g "${new[@]}" && break
+  ((${#new[@]} == 0)) || mise use --path "$config" "${new[@]}" && break
   ((try < 3)) || exit 1
   sleep 10
 done
@@ -54,15 +64,14 @@ done
 # registry for anything not installed yet, including a newer "latest", and
 # one that can't be reached mustn't stop the rest of `up`. doctor reports
 # an agent that's missing or stays too old.
-{ mise install "${tools[@]%@*}" && mise upgrade "${agents[@]}"; } ||
+{ mise install "${tools[@]}" && mise upgrade "${agent_tools[@]}"; } ||
   echo "Couldn't install or update the agent CLIs; the nightly update tries again." >&2
-# An agent dropped from the list is removed too, so the sandbox has the ones
-# you chose whether it's new or not. Only those in the config: unuse warns
-# about the others.
-configured=$(mise ls --global --json | jq -r 'keys[]')
-for agent in "${all[@]}"; do
-  if [[ " ${agents[*]} " != *" $agent "* ]] && grep -qx "$agent" <<<"$configured"; then
-    mise unuse -g "$agent"
+# Only drop agents from the sandbox's file. `unuse -g` also edits linked
+# files in conf.d, which can change the user's checkout.
+configured=$(mise config ls --json | jq -r --arg path "$config" '.[] | select(.path == $path) | .tools[]')
+for tool in "${all[@]/codex/$codex_tool}"; do
+  if [[ " ${agent_tools[*]} " != *" $tool "* ]] && grep -Fxq "$tool" <<<"$configured"; then
+    mise unuse --path "$config" "$tool"
   fi
 done
 
