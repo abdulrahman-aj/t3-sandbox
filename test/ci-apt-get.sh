@@ -236,7 +236,8 @@ run_install() {
   local split=1 arg
   for arg in "$@"; do
     case $arg in
-      -d | --download-only | --no-download | -s | --simulate | --just-print | --dry-run) split=0 ;;
+      # apt-get --no-download fails on local .deb arguments ("Pathname to install is not absolute").
+      -d | --download-only | --no-download | -s | --simulate | --just-print | --dry-run | *.deb) split=0 ;;
     esac
   done
   local idx=0 mirror dl_timeout=${T3_SANDBOX_APT_DOWNLOAD_TIMEOUT:-90} dl_cmd=() upd_cmd=()
@@ -271,7 +272,9 @@ run_install() {
 }
 
 prepare_image() {
-  local alias=${1:-ci-ubuntu} prep="ci-apt-prep-$$"
+  local alias=${1:-ci-ubuntu}
+  # Global so the EXIT trap still sees it after prepare_image returns under set -u.
+  prep="ci-apt-prep-$$"
   incus image delete "$alias" >/dev/null 2>&1 || true
   incus init images:ubuntu/26.04 "$prep" </dev/null
   trap 'incus delete --force "$prep" >/dev/null 2>&1 || true' EXIT
