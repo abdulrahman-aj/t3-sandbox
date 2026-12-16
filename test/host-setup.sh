@@ -121,6 +121,8 @@ else
   in_vm bash "$share/host/setup.sh" root 12GiB
 fi
 
+in_vm heavy --help >/dev/null
+
 echo "== link timer"
 if [[ $image != *nixos* ]]; then
   in_vm useradd -m link-probe

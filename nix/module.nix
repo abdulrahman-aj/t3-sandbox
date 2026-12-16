@@ -64,6 +64,8 @@ in
     };
     users.users.${cfg.user}.extraGroups = [ "incus-admin" ];
     environment.systemPackages = [ cfg.package ];
+    environment.etc."systemd/user-environment-generators/70-t3-sandbox-heavy".source =
+      "${cfg.package}/share/t3-sandbox/host/heavy-policy.sh";
     systemd.user.services.t3-sandbox-link = {
       description = "Link T3 to sandboxes on the tailnet";
       path = [
