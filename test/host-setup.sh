@@ -8,7 +8,8 @@
 # images:debian/13. For Fedora, use images:fedora/45/cloud: the plain image
 # doesn't grow its root to the disk. btrfs puts /var/lib on a btrfs disk of
 # its own (not on NixOS). btrfs-legacy also starts from the uncapped pool that
-# 0.1.2 and older made there, which migrate-storage then caps.
+# 0.1.2 and older made there, which migrate-storage then caps. HOST_ONLY=1
+# skips sandbox-internal checks that CI runs once in test/sandbox-ci.sh.
 set -euo pipefail
 
 image=${1:?usage: host-setup.sh IMAGE [btrfs|btrfs-legacy]}
@@ -66,6 +67,9 @@ else
   # upgrade.
   case $image in
     *debian* | *ubuntu*)
+      if [[ -n ${CI:-} ]]; then
+        in_vm install -D -m 0755 /root/t3-sandbox/test/ci-apt-get.sh /usr/local/bin/apt-get
+      fi
       install='apt-get update && apt-get install -y /root/t3-sandbox/packages/*.deb'
       reinstall='apt-get install -y --reinstall /root/t3-sandbox/packages/*.deb' ;;
     *fedora*)
@@ -143,7 +147,14 @@ link_ctl start t3-sandbox-link.service
 link_output=$(in_vm journalctl -b -q -o cat _UID="$link_uid" _SYSTEMD_USER_UNIT=t3-sandbox-link.service)
 [[ -z $link_output ]] || { echo "$link_output" >&2; exit 1; }
 
-in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+sandbox_image=images:ubuntu/26.04
+if [[ -n ${CI:-} ]]; then
+  ci_image="t3s-ci-ubuntu-$$"
+  in_vm bash /root/t3-sandbox/test/ci-apt-get.sh prepare-image "$ci_image"
+  sandbox_image=$ci_image
+fi
+in_vm bash "$share/host/create.sh" test-sandbox "$sandbox_image"
+[[ -z ${CI:-} ]] || in_vm incus image delete "$ci_image"
 # An agent's shell has a pipe on stdin that never closes; snapshot must not
 # wait on it. sleep holds no fd of incus exec, so it doesn't keep exec open.
 in_vm bash -c 'timeout 60 env T3_SANDBOX_NAME=test-sandbox t3-sandbox snapshot probe < <(sleep 600 </dev/null 2>/dev/null)'
@@ -163,7 +174,9 @@ in_vm incus exec test-sandbox -- su - agent -c \
   'for c in claude codex opencode agy t3 nix docker gh; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done; docker run --rm hello-world >/dev/null && echo tools-ok' ||
   { in_vm incus exec test-sandbox -- systemctl status docker containerd --no-pager -n 30; exit 1; }
 # The agent toolbox and its config, and the agent's PATH from every way in.
-in_vm bash /root/t3-sandbox/test/sandbox.sh test-sandbox
+if [[ -z ${HOST_ONLY:-} ]]; then
+  in_vm bash /root/t3-sandbox/test/sandbox.sh test-sandbox
+fi
 # T3 runs without any Tailscale login, on loopback only, so Tailscale Serve is
 # its one way out. Retries while it starts.
 t3_on_loopback_only() {
@@ -183,6 +196,8 @@ t3_on_loopback_only() {
   done
 }
 t3_on_loopback_only
+fail() { echo "FAIL $*" >&2; exit 1; }
+if [[ -z ${HOST_ONLY:-} ]]; then
 # The end of `up`, after connect.sh: with no terminal and nothing on stdin, it
 # finishes with no agent signed in. Through sudo with your PATH, as on the
 # first `up`, so it finds an opencode outside sudo's secure_path (a fake one
@@ -223,8 +238,6 @@ fi
 [[ $(in_vm incus config get test-sandbox user.t3-sandbox.version) == 0.0.1 ]] ||
   { echo "a failed up recorded its version as applied" >&2; exit 1; }
 
-fail() { echo "FAIL $*" >&2; exit 1; }
-
 echo "== worker choice"
 worker() { in_vm env T3_SANDBOX_NAME=test-sandbox "$@" </dev/null; }
 [[ $(worker t3-sandbox worker) == no ]] || fail "an instance without a worker setting opted in"
@@ -263,6 +276,7 @@ expect "doctor, an unreachable GitHub" "$(doctor_infos 0.0.1 "${unreachable[@]}"
 # doctor shows the lines first, even for a sandbox that doesn't exist.
 out=$(in_vm bash "$share/host/doctor.sh" no-sandbox claude 0.0.1 2>&1) && { echo "doctor passed with no sandbox" >&2; exit 1; }
 [[ $out == info* && $out == *FAIL* ]] || { echo "FAIL doctor with no sandbox printed: $out" >&2; exit 1; }
+fi
 # KVM: create.sh passed the devices in, and its own check passed. With
 # -accel kvm, QEMU exits non-zero unless it can create and run a KVM guest
 # (here just its firmware) as the agent user.
@@ -288,10 +302,12 @@ vms_work as_agent_service
 # for: here an OpenCode from before --standalone, which doctor's check fails
 # on and names up as the fix. The up below updates it.
 # shellcheck disable=SC2016 # expanded in the sandbox
-if ! as_agent 'mise uninstall --all opencode && mise use -g opencode@1.19.6 &&
-  sed -i "s/^opencode = .*/opencode = \"latest\"/" ~/.config/mise/config.toml' >/dev/null 2>&1 ||
-  as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' >/dev/null; then
-  fail "couldn't set up an OpenCode that doctor's check fails on"
+if [[ -z ${HOST_ONLY:-} ]]; then
+  if ! as_agent 'mise uninstall --all opencode && mise use -g opencode@1.19.6 &&
+    sed -i "s/^opencode = .*/opencode = \"latest\"/" ~/.config/mise/config.toml' >/dev/null 2>&1 ||
+    as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' >/dev/null; then
+    fail "couldn't set up an OpenCode that doctor's check fails on"
+  fi
 fi
 # This host VM has no GPU. Give Incus character devices that exercise the
 # same pass-through and access rules. Restrict one to render, as udev can
@@ -315,7 +331,9 @@ as_agent_service 'exec 3<>/dev/dri/renderD190 4<>/dev/dri/renderD191; test ! -e 
 if in_vm incus exec test-sandbox -- runuser -u nobody -- sh -c 'exec 3<>/dev/dri/renderD190' 2>/dev/null; then
   fail "up changed access to the custom render device"
 fi
-as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' || fail "up didn't update an outdated OpenCode"
+if [[ -z ${HOST_ONLY:-} ]]; then
+  as_agent 'bash /usr/local/share/t3-sandbox/agents-told.sh opencode' || fail "up didn't update an outdated OpenCode"
+fi
 # An upgrade interrupted after it added the group, or a sandbox that had
 # T3_SANDBOX_VMS=1 and never restarted: agent is in the kvm group, but its
 # user manager started without it. up restarts the manager.
@@ -465,10 +483,14 @@ limits cpus=2
 # Also T3_SANDBOX_AGENTS: this run picks two agents, so the other two stop
 # running. Run, not looked up: mise keeps a version that a process (here T3's
 # provider check) still uses, and its shim, until nothing does.
-in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04 '' '' '' claude,opencode
-in_vm incus exec test-sandbox -- su - agent -c \
-  'claude --version && opencode --version && ! codex --version && ! agy --version' >/dev/null 2>&1
-[[ $(in_vm bash "$share/host/sign-ins.sh" test-sandbox claude,opencode doctor </dev/null | wc -l) == 2 ]]
+if [[ -z ${HOST_ONLY:-} ]]; then
+  in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04 '' '' '' claude,opencode
+  in_vm incus exec test-sandbox -- su - agent -c \
+    'claude --version && opencode --version && ! codex --version && ! agy --version' >/dev/null 2>&1
+  [[ $(in_vm bash "$share/host/sign-ins.sh" test-sandbox claude,opencode doctor </dev/null | wc -l) == 2 ]]
+else
+  in_vm bash "$share/host/create.sh" test-sandbox images:ubuntu/26.04
+fi
 [[ $(in_vm incus config get legacy limits.memory) == 16GiB && -z $(in_vm incus profile get t3-sandbox limits.memory) ]]
 [[ $(cg memory.max) == "$default_memory" ]]
 cpus_are 2
@@ -479,11 +501,13 @@ in_vm incus delete legacy
 in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox restore | grep probe >/dev/null
 # The desktop starts on demand, an agent can drive it, and stopping it leaves
 # nothing running.
-in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop
-in_vm incus file push /root/t3-sandbox/test/desktop-agent.sh test-sandbox/tmp/desktop-agent.sh
-in_vm incus exec test-sandbox -- su - agent -c 'bash /tmp/desktop-agent.sh'
-in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop stop
-in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session|xfconfd"'
+if [[ -z ${HOST_ONLY:-} ]]; then
+  in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop
+  in_vm incus file push /root/t3-sandbox/test/desktop-agent.sh test-sandbox/tmp/desktop-agent.sh
+  in_vm incus exec test-sandbox -- su - agent -c 'bash /tmp/desktop-agent.sh'
+  in_vm env T3_SANDBOX_NAME=test-sandbox t3-sandbox desktop stop
+  in_vm incus exec test-sandbox -- sh -c '! pgrep -u agent -f "Xvnc|websockify|xfce4-session|xfconfd"'
+fi
 
 echo "== stay awake"
 # The service that the package (on NixOS, the module) installs holds a logind

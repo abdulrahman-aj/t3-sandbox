@@ -480,7 +480,10 @@ other people on your tailnet, since anyone in the desktop has the agent's root.
 
 `make check` lints the scripts, `make packages` builds the .deb, .rpm and Arch package, and
 `make test-host DISTRO=images:debian/13` installs that distro's package in a throwaway VM and tests host setup
-(needs Incus and about 8 GiB of free RAM). CI runs it for every distro on each PR. The Windows workflow runs the
+(needs Incus and about 8 GiB of free RAM). On typical PRs, CI runs the sandbox suite and the Ubuntu host test;
+PRs that touch packaging, NixOS, selected host scripts (setup, creation, limits, storage, networking, stay-awake,
+upgrade, uninstall), or the workflow (or carry the `full-ci` label), pushes to `main`, and release tags run the
+full five-distro matrix. The Windows workflow runs the
 installer on GitHub's Windows runner when `windows/` changes.
 
 Agents read `sandbox/AGENTS.md` and the skill in `sandbox/skills/` inside the sandbox, where the `t3-sandbox` command

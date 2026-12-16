@@ -2,23 +2,37 @@ name: Packages
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# Releases queue one at a time, so two tags can't deploy at once.
+# Releases queue one at a time, so two tags can't deploy at once. Ignored
+# label events get a per-run group so adding an unrelated label doesn't
+# cancel an active PR run while its own jobs skip.
 concurrency:
-  group: packages-${{ startsWith(github.ref, 'refs/tags/v') && 'release' || github.ref }}
+  group: >-
+    ${{
+      startsWith(github.ref, 'refs/tags/v') && 'packages-release'
+      || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci') && format('packages-ignored-label-{0}', github.run_id)
+      || format('packages-{0}', github.ref)
+    }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
-  build:
+  # Builds the packages and decides which downstream tests run. Kept separate
+  # from `check` so `sandbox` and `host` start after ~20s instead of waiting
+  # for the unit test suite.
+  package:
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.changes.outputs.code }}
+      hosts: ${{ steps.changes.outputs.hosts }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -36,25 +50,39 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD origin/main
           test "v$(sed -n 's/^version=//p' bin/t3-sandbox)" = "$GITHUB_REF_NAME"
-      # The host tests take about 10 minutes and test none of these files, so a
-      # pull request that changes only them skips the tests. Pushes always run them.
-      # The Windows installer, the release scripts and the repo test are
-      # neither packaged nor run by the host tests. make check above still
-      # shellchecks the shell scripts among them; the Windows and Repos
-      # workflows test their own files; the release scripts run only on tags.
+      # Pull requests that change only docs, Windows, release or repo-install
+      # files skip the sandbox and host tests (check still shellchecks them;
+      # Windows and Repos workflows test their own files; release scripts run
+      # on tags). Other PRs run the full sandbox suite plus Ubuntu 26.04 (which
+      # also exercises AppArmor userns confinement), unless they touch
+      # packaging, NixOS, host setup/storage/systemd or this workflow, or carry
+      # the `full-ci` label. Pushes to main, tags and workflow_dispatch always
+      # run the full 5-distro matrix.
       - id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         # --no-renames lists a moved file's old path too, so moving a test into
         # docs/ still runs the tests. A failed diff fails the step, not skips.
         run: |
           code=true
-          if [ -n "$BASE" ]; then
+          full=true
+          if [ -n "$BASE" ] && [ "$FULL_LABEL" != "true" ]; then
             files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)
             printf '%s\n' "$files" | grep -qvE '^(docs/.*|README\.md|TODO\.md|LICENSE|windows/.*|test/windows-.*|\.github/workflows/windows\.yml|release/.*|test/repo-install\.sh|\.github/workflows/repos\.yml)$' || code=false
+            printf '%s\n' "$files" | grep -qE '^(nfpm\.yaml|package/.*|Makefile|nix/.*|flake\.(nix|lock)|host/(create|limits|setup|uninstall|upgrade|migrate-storage|stay-awake)\.sh|host/(preseed\.json|acl\.yaml|profile\.yaml)|test/(host-setup\.sh|nixos-host\.nix|ci-incus\.sh|ci-apt-get\.sh)|\.github/workflows/packages\.yml)$' || full=false
+          fi
+          if [ "$full" = "true" ]; then
+            # Two jobs on a btrfs /var/lib, as Fedora and many Arch installs
+            # have: Fedora sets up from scratch, Arch moves the pool 0.1.2 made
+            # with migrate-storage.
+            hosts='[{"image":"images:debian/13","args":"","label":"debian/13"},{"image":"images:ubuntu/26.04","args":"","label":"ubuntu/26.04"},{"image":"images:fedora/45/cloud","args":"btrfs","label":"fedora/45/cloud btrfs"},{"image":"images:archlinux/cloud","args":"btrfs-legacy","label":"archlinux/cloud btrfs-legacy"},{"image":"images:nixos/26.11","args":"","label":"nixos/26.11"}]'
+          else
+            hosts='[{"image":"images:ubuntu/26.04","args":"","label":"ubuntu/26.04"}]'
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
-      - run: nix develop -c make check packages
+          echo "hosts=$hosts" >> "$GITHUB_OUTPUT"
+      - run: nix develop -c make packages
       - run: nix build --no-link
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -62,29 +90,63 @@ jobs:
           path: out/packages/
           if-no-files-found: error
 
-  # make test-host for each distro, in parallel. GitHub's runners fetch the
-  # sandbox's ~500 MB of tools far faster than a home connection does.
+  # Lint and quick tests, in parallel with package/sandbox/host.
+  check:
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify the pinned Nix installer
+        run: |
+          curl --fail --location --output "$RUNNER_TEMP/nix-install" https://releases.nixos.org/nix/nix-2.35.4/install
+          echo "118c3dfa04bdc946b3f577365b9a295607142c9b920e2c07b184e266d62b1ee1  $RUNNER_TEMP/nix-install" | sha256sum --check
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          install_url: file://${{ runner.temp }}/nix-install
+      - run: nix develop -c make check
+
+  # Full sandbox-internal suite (provisioning, toolbox, sign-ins, desktop,
+  # agent subset, apt 404 failover) run once directly on the runner's Incus
+  # instead of repeated inside every host distro VM.
+  sandbox:
+    needs: package
+    if: needs.package.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: packages-${{ github.sha }}
+          path: out/packages
+      - id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ci-apt
+          key: ci-apt-${{ hashFiles('test/ci-incus.sh') }}-${{ steps.week.outputs.week }}
+          restore-keys: ci-apt-${{ hashFiles('test/ci-incus.sh') }}-
+      - name: Set up Incus with KVM
+        run: bash test/ci-incus.sh
+      - name: Check sandbox provisioning, toolbox, sign-ins, desktop and apt failover
+        run: sudo CI=1 bash test/sandbox-ci.sh
+
+  # Host-distro integration tests in throwaway VMs, in parallel. GitHub's
+  # runners fetch the sandbox's ~500 MB of tools far faster than a home
+  # connection does. HOST_ONLY=1 skips the sandbox-internal checks that the
+  # `sandbox` job above covers.
   host:
-    needs: build
-    if: needs.build.outputs.code == 'true'
+    name: host (${{ matrix.target.label }})
+    needs: package
+    if: needs.package.outputs.code == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - images:debian/13
-          - images:ubuntu/26.04
-          - images:fedora/45/cloud
-          - images:archlinux/cloud
-          - images:nixos/26.11
-        # Two jobs on a btrfs /var/lib, as Fedora and many Arch
-        # installs have: Fedora sets up from scratch, Arch moves the pool
-        # 0.1.2 made with migrate-storage.
-        include:
-          - image: images:fedora/45/cloud
-            args: btrfs
-          - image: images:archlinux/cloud
-            args: btrfs-legacy
+        target: ${{ fromJson(needs.package.outputs.hosts) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -104,14 +166,14 @@ jobs:
           restore-keys: ci-apt-${{ hashFiles('test/ci-incus.sh') }}-
       - name: Set up Incus with KVM
         run: bash test/ci-incus.sh
-      - name: Check package setup, user units and sandbox
-        run: sudo bash test/host-setup.sh "${{ matrix.image }}" ${{ matrix.args }}
+      - name: Check package setup, user units and host integration
+        run: sudo CI=1 HOST_ONLY=1 bash test/host-setup.sh "${{ matrix.target.image }}" ${{ matrix.target.args }}
 
   # The only job with the signing key, and it waits for a reviewer other than
   # the tag's pusher (the `release` environment).
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, host]
+    needs: [package, check, sandbox, host]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
