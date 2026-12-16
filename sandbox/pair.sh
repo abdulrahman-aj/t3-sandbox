@@ -9,3 +9,4 @@ set -euo pipefail
 dns=$(tailscale status --json | jq -r '.Self.DNSName // empty')
 [[ -n $dns ]] || { echo "the sandbox isn't on the tailnet: run t3-sandbox up" >&2; exit 1; }
 t3 auth pairing create --json --ttl 15m --base-url "https://${dns%.}/" | jq -er .pairUrl
+# probe reduced-tier PR check
