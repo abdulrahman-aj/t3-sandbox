@@ -76,7 +76,7 @@ is_managed_sources() {
   for uri in "${uris[@]}"; do
     uri=${uri%/}
     matched=
-    for known in "${all_mirrors[@]}" http://archive.ubuntu.com/ubuntu http://security.ubuntu.com/ubuntu; do
+    for known in "${all_mirrors[@]}" http://archive.ubuntu.com/ubuntu http://security.ubuntu.com/ubuntu mirror+file:/etc/apt/apt-mirrors.txt; do
       if [[ $uri == "${known%/}" ]]; then
         matched=1
         break
@@ -176,7 +176,7 @@ configure() {
   is_managed_sources || return 0
   local uris=()
   mapfile -t uris < <(current_uris)
-  if ((${#uris[@]} == 1)) && [[ ${uris[0]} != "http://security.ubuntu.com/ubuntu" ]]; then
+  if ((${#uris[@]} == 1)) && [[ ${uris[0]} != "http://security.ubuntu.com/ubuntu" && ${uris[0]} != "mirror+file:/etc/apt/apt-mirrors.txt" ]]; then
     return 0
   fi
   local ranked=()
@@ -192,7 +192,7 @@ build_try_mirrors() {
   if is_managed_sources; then
     local current=() ranked=() m
     mapfile -t current < <(current_uris)
-    if ((${#current[@]} == 1)) && [[ ${current[0]} != "http://security.ubuntu.com/ubuntu" ]]; then
+    if ((${#current[@]} == 1)) && [[ ${current[0]} != "http://security.ubuntu.com/ubuntu" && ${current[0]} != "mirror+file:/etc/apt/apt-mirrors.txt" ]]; then
       try_mirrors+=("${current[0]}")
       for m in "${all_mirrors[@]}"; do
         m=${m%/}

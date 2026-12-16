@@ -155,14 +155,19 @@ incus exec "$name" -- bash -euo pipefail -c '
   srv=$!
   trap "kill $srv 2>/dev/null || true; rm -rf \"$empty\"" EXIT
   for _ in $(seq 20); do bash -c ": <>/dev/tcp/127.0.0.1/18080" 2>/dev/null && break; sleep 0.1; done
-  if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
-    sed -i "s|^[[:space:]]*URIs:.*|URIs: http://127.0.0.1:18080/ubuntu|" /etc/apt/sources.list.d/ubuntu.sources
-  else
-    awk "{ for (i = 2; i <= NF; i++) if (\$i ~ /^https?:\/\//) { \$i = \"http://127.0.0.1:18080/ubuntu\"; break } } { print }" /etc/apt/sources.list >/etc/apt/sources.list.new
-    mv /etc/apt/sources.list.new /etc/apt/sources.list
-  fi
-  T3_SANDBOX_APT_MIRRORS="http://127.0.0.1:18080/ubuntu,http://us-west-2.ec2.archive.ubuntu.com/ubuntu,http://azure.archive.ubuntu.com/ubuntu,http://archive.ubuntu.com/ubuntu" \
-    apt-get install -yq --no-install-recommends tree
+  set_bad() {
+    if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+      sed -i "s|^[[:space:]]*URIs:.*|URIs: http://127.0.0.1:18080/ubuntu|" /etc/apt/sources.list.d/ubuntu.sources
+    else
+      awk "{ for (i = 2; i <= NF; i++) if (\$i ~ /^https?:\/\//) { \$i = \"http://127.0.0.1:18080/ubuntu\"; break } } { print }" /etc/apt/sources.list >/etc/apt/sources.list.new
+      mv /etc/apt/sources.list.new /etc/apt/sources.list
+    fi
+  }
+  mirrors="http://127.0.0.1:18080/ubuntu,http://us-west-2.ec2.archive.ubuntu.com/ubuntu,http://azure.archive.ubuntu.com/ubuntu,http://archive.ubuntu.com/ubuntu"
+  set_bad
+  T3_SANDBOX_APT_MIRRORS="$mirrors" apt-get update -q
+  set_bad
+  T3_SANDBOX_APT_MIRRORS="$mirrors" apt-get install -yq --no-install-recommends tree
   command -v tree >/dev/null && tree --version >/dev/null
 '
 
