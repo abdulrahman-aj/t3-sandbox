@@ -49,8 +49,8 @@ image=${T3_SANDBOX_IMAGE:-images:ubuntu/26.04}
 # this size, snapshots included.
 pool_size=${T3_SANDBOX_POOL_SIZE:-100GiB}
 # The agent CLIs to install, separated by commas, spaces or newlines, and
-# passed on with commas only. mise installs each by this name;
-# sandbox/provision-user.sh has the same list. read -d '' takes every line,
+# passed on with commas only. sandbox/provision-user.sh maps these names
+# to mise tools. read -d '' takes every line,
 # and returns 1 at the end of its input.
 agents=${T3_SANDBOX_AGENTS:-claude,codex,agy,opencode}
 read -r -d '' -a agent_list <<<"${agents//,/ }" || true

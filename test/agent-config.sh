@@ -5,6 +5,7 @@
 # doctor, and never fails up. Against a local origin and a fake gh. Run by
 # `make check`.
 set -uo pipefail
+unset T3_SANDBOX
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -20,7 +21,7 @@ git config --global init.defaultBranch main
 origin=$tmp/origin
 git init -q "$origin"
 # shellcheck disable=SC2016 # make's variables
-printf 'install:\n\ttest ! -e $(HOME)/fail\n\techo x >>$(HOME)/installs\n' >"$origin/Makefile"
+printf 'install:\n\ttest "$(T3_SANDBOX)" = 1\n\ttest ! -e $(HOME)/fail\n\techo x >>$(HOME)/installs\n' >"$origin/Makefile"
 git -C "$origin" add Makefile && git -C "$origin" commit -qm init
 # gh clones from the local origin and names whichever repo $tmp/name holds,
 # and fails, as when GitHub is down, while $tmp/gh-down exists.
