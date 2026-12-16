@@ -82,11 +82,11 @@ case ${1:-start} in
     installed=$(dpkg-query -W -f '${db:Status-Status}\n' "${packages[@]}" 2>/dev/null | grep -cx installed || true)
     if ((installed < ${#packages[@]})); then
       echo "Installing the desktop's packages (first use only)..." >&2
-      sudo apt-get update -q >&2
+      dir=$(dirname "$(readlink -f "$0")")
       # Waits for an apt run of the nightly update or an agent instead of
-      # failing on its lock.
-      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 \
-        --no-install-recommends "${packages[@]}" >&2
+      # failing on its lock, and falls back across Ubuntu mirrors on 404/sync errors.
+      sudo bash "$dir/apt.sh" install --if-missing -q -o DPkg::Lock::Timeout=600 \
+        --no-install-recommends -- "${packages[@]}" >&2
     fi
     # Reloads only when stopped, to pick up a unit file that provisioning
     # changed. Start waits for a start already under way, so callers at the

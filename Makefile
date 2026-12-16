@@ -48,6 +48,7 @@ check:
 	bash test/install-link.sh
 	bash test/obsolete-settings.sh
 	bash test/up-limits.sh
+	bash test/apt-mirror.sh
 
 packages:
 	rm -rf out/packages && mkdir -p out/packages

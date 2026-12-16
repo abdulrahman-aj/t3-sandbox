@@ -15,7 +15,10 @@ echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections
 timeout 60 sh -c 'until getent hosts archive.ubuntu.com >/dev/null; do sleep 1; done' ||
   { echo "no DNS in the sandbox after 60s" >&2; exit 1; }
 
-apt-get update
+# Configure retries and pick the fastest healthy Ubuntu mirror before any apt
+# call (including Tailscale, T3's browser setup, desktop and agent installs).
+bash "$dir/apt.sh" configure
+
 # Each listed even if the image has it today, so a new image or
 # `apt autoremove` can't drop it.
 packages=(
@@ -37,7 +40,7 @@ packages=(
   # SSH, patches, hex dumps, time zones and TLS.
   less netcat-openbsd iproute2 iputils-ping procps openssh-client patch xxd tzdata openssl
 )
-apt-get install -y --no-install-recommends "${packages[@]}"
+bash "$dir/apt.sh" install --if-missing --no-install-recommends -- "${packages[@]}"
 
 # Every user's clones fetch LFS files instead of leaving pointer files.
 git lfs install --system

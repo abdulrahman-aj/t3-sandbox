@@ -16,8 +16,11 @@ sudo udevadm trigger --name-match=kvm
 # cache doesn't grow with each update.
 debs=$HOME/.cache/ci-apt
 mkdir -p "$debs/partial"
-sudo apt-get update -q
-install() { sudo apt-get install -yq -o Dir::Cache::archives="$debs" incus qemu-system-x86 ovmf; }
+sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
+install() {
+  sudo apt-get install -yq -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+    -o Dir::Cache::archives="$debs" incus qemu-system-x86 ovmf
+}
 # apt trusts a cached deb whose size matches, so a damaged one fails dpkg on
 # every run that restores it. Retrying once with an empty cache downloads afresh.
 install || { sudo rm -f "$debs"/*.deb; install; }
